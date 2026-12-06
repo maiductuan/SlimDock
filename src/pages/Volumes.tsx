@@ -25,6 +25,8 @@ import type {
 
 interface VolumesProps {
   volumes: VolumeSummary[];
+  loading?: boolean;
+  refreshing?: boolean;
   onRefresh: () => void;
   onOpenMigration: () => void;
 }
@@ -40,6 +42,8 @@ function formatIsoDate(iso: string | null): string {
 
 export function Volumes({
   volumes,
+  loading = false,
+  refreshing = false,
   onRefresh,
   onOpenMigration,
 }: VolumesProps) {
@@ -256,7 +260,9 @@ export function Volumes({
             className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300"
             title="Refresh"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
           </button>
         </div>
       </div>
@@ -286,7 +292,30 @@ export function Volumes({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
-            {filteredVolumes.length === 0 ? (
+            {loading && volumes.length === 0 ? (
+              Array.from({ length: 4 }).map((_, i) => (
+                <tr key={`sk-${i}`} className="animate-pulse">
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-40 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-14 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-8 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-48 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5 text-right">
+                    <div className="h-6 w-20 rounded bg-slate-200 dark:bg-zinc-800 ml-auto" />
+                  </td>
+                </tr>
+              ))
+            ) : filteredVolumes.length === 0 ? (
               <tr>
                 <td
                   colSpan={6}

@@ -113,6 +113,10 @@ impl Default for WslConfigSettings {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub engine_mode: EngineMode,
@@ -128,6 +132,10 @@ pub struct AppConfig {
     pub vm_memory_gb: Option<u32>,
     #[serde(default)]
     pub vm_cpus: Option<u32>,
+    #[serde(default = "default_true")]
+    pub start_minimized_at_login: bool,
+    #[serde(default)]
+    pub auto_start_engine_on_launch: bool,
 }
 
 impl Default for AppConfig {
@@ -143,6 +151,8 @@ impl Default for AppConfig {
             pending_setup_after_reboot: false,
             vm_memory_gb: None,
             vm_cpus: None,
+            start_minimized_at_login: true,
+            auto_start_engine_on_launch: false,
         }
     }
 }

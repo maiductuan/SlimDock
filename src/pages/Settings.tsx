@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   DownloadCloud,
+  Power,
   RefreshCw,
   Save,
   Sparkles,
@@ -58,6 +59,8 @@ export function Settings({
   const [wslCfgPath, setWslCfgPath] = useState("");
   const [localAppCfg, setLocalAppCfg] = useState<AppConfig | null>(appConfig);
   const [launchAtStartup, setLaunchAtStartup] = useState(false);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [startupBusy, setStartupBusy] = useState(false);
 
   const [provisioning, setProvisioning] = useState(false);
   const [cliBusy, setCliBusy] = useState(false);
@@ -72,6 +75,7 @@ export function Settings({
   }, [appConfig]);
 
   async function loadAll() {
+    setSettingsLoading(true);
     try {
       const [dList, [wCfg, wPath], startup] = await Promise.all([
         api.listWslDistros(),
@@ -84,6 +88,8 @@ export function Settings({
       setLaunchAtStartup(startup);
     } catch (e) {
       setErrorMsg(String(e));
+    } finally {
+      setSettingsLoading(false);
     }
   }
 
@@ -142,10 +148,11 @@ export function Settings({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
+      const minAtLogin = localAppCfg.start_minimized_at_login ?? true;
       await Promise.all([
         api.saveAppConfig(localAppCfg),
         api.saveWslConfig(wslCfg),
-        api.setLaunchAtStartup(launchAtStartup),
+        api.setLaunchAtStartup(launchAtStartup, minAtLogin),
       ]);
       setStatusMsg(
         "Settings saved. Note: .wslconfig changes take full effect after `wsl --shutdown`."
@@ -155,6 +162,51 @@ export function Settings({
       setErrorMsg(String(e));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleToggleStartup(nextLaunch: boolean) {
+    setStartupBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const minAtLogin = localAppCfg?.start_minimized_at_login ?? true;
+    try {
+      await api.setLaunchAtStartup(nextLaunch, minAtLogin);
+      setLaunchAtStartup(nextLaunch);
+      setStatusMsg(
+        nextLaunch
+          ? "Added SlimDock to system startup."
+          : "Removed SlimDock from system startup."
+      );
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setStartupBusy(false);
+    }
+  }
+
+  async function handleSaveStartupPrefs(patch: Partial<AppConfig>) {
+    if (!localAppCfg) return;
+    const nextCfg: AppConfig = { ...localAppCfg, ...patch };
+    setLocalAppCfg(nextCfg);
+    setStartupBusy(true);
+    setErrorMsg(null);
+    try {
+      await api.saveAppConfig(nextCfg);
+      if (
+        patch.start_minimized_at_login !== undefined &&
+        launchAtStartup
+      ) {
+        await api.setLaunchAtStartup(
+          true,
+          nextCfg.start_minimized_at_login ?? true
+        );
+      }
+      onEngineChanged();
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setStartupBusy(false);
     }
   }
 
@@ -277,54 +329,87 @@ export function Settings({
           </div>
         </div>
 
+        {settingsLoading && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 animate-pulse">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={`st-sk-${i}`}
+                className="h-8 rounded-lg bg-slate-100 dark:bg-zinc-800/80"
+              />
+            ))}
+          </div>
+        )}
+
         {envStatus && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-mono">
-            {[
-              {
-                label: isMac ? "Lima VZ" : isLinux ? "Linux" : "WSL2",
-                ok: envStatus.wsl2_ready,
-              },
-              {
-                label: isMac
-                  ? "VM Sizing"
-                  : isLinux
-                  ? "daemon.json"
-                  : ".wslconfig",
-                ok: envStatus.wslconfig_optimized,
-              },
-              {
-                label: isLinux ? "dockerd" : "Engine VM",
-                ok:
-                  envStatus.has_managed_vm ||
-                  envStatus.existing_docker_distros.length > 0,
-              },
-              {
-                label: isWindows ? "docker.exe" : "docker CLI",
-                ok: envStatus.docker_cli_installed,
-              },
-              { label: "compose", ok: envStatus.docker_compose_installed },
-              {
-                label: isWindows ? "User PATH" : "buildx",
-                ok: isWindows
-                  ? envStatus.slimdock_bin_in_path ||
-                    (envStatus.docker_cli_installed &&
-                      !(envStatus.docker_cli_path ?? "")
-                        .toLowerCase()
-                        .includes("slimdock"))
-                  : envStatus.docker_buildx_installed,
-              },
-            ].map((item) => (
+            {(() => {
+              const engineReady =
+                envStatus.has_managed_vm ||
+                envStatus.existing_docker_distros.length > 0;
+              const cliOptional = engineReady;
+              return [
+                {
+                  label: isMac ? "Lima VZ" : isLinux ? "Linux" : "WSL2",
+                  ok: envStatus.wsl2_ready,
+                  optional: false,
+                },
+                {
+                  label: isMac
+                    ? "VM Sizing"
+                    : isLinux
+                    ? "daemon.json"
+                    : ".wslconfig",
+                  ok: envStatus.wslconfig_optimized,
+                  optional: false,
+                },
+                {
+                  label: isLinux ? "dockerd" : "Engine VM",
+                  ok: engineReady,
+                  optional: false,
+                },
+                {
+                  label: isWindows ? "docker.exe" : "docker CLI",
+                  ok: envStatus.docker_cli_installed,
+                  optional: cliOptional,
+                },
+                {
+                  label: "compose",
+                  ok: envStatus.docker_compose_installed,
+                  optional: cliOptional,
+                },
+                {
+                  label: isWindows ? "User PATH" : "buildx",
+                  ok: isWindows
+                    ? envStatus.slimdock_bin_in_path ||
+                      (envStatus.docker_cli_installed &&
+                        !(envStatus.docker_cli_path ?? "")
+                          .toLowerCase()
+                          .includes("slimdock"))
+                    : envStatus.docker_buildx_installed,
+                  optional: cliOptional,
+                },
+              ];
+            })().map((item) => (
               <div
                 key={item.label}
+                title={
+                  !item.ok && item.optional
+                    ? "Optional when managing containers via SlimDock UI or WSL/container terminal"
+                    : undefined
+                }
                 className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between ${
                   item.ok
                     ? "border-emerald-200 bg-emerald-50/60 text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
+                    : item.optional
+                    ? "border-slate-200 bg-slate-50 text-slate-500 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-400"
                     : "border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
                 }`}
               >
                 <span>{item.label}</span>
                 {item.ok ? (
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : item.optional ? (
+                  <span>Optional</span>
                 ) : (
                   <span>MISSING</span>
                 )}
@@ -332,6 +417,123 @@ export function Settings({
             ))}
           </div>
         )}
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Power className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                Startup &amp; System Tray
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                {isMac
+                  ? "Configure macOS LaunchAgent login startup & tray behavior (applies immediately)."
+                  : isLinux
+                  ? "Configure Linux XDG autostart & tray behavior (applies immediately)."
+                  : "Configure Windows startup registry entry & tray behavior (applies immediately)."}
+              </p>
+            </div>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] font-mono border ${
+              launchAtStartup
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                : "border-slate-200 bg-slate-50 text-slate-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400"
+            }`}
+          >
+            {launchAtStartup ? "Startup Enabled" : "Startup Disabled"}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
+          <label className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-950/50 px-3 py-2.5 flex items-center gap-2.5 cursor-pointer text-slate-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              disabled={startupBusy}
+              checked={launchAtStartup}
+              onChange={(e) => handleToggleStartup(e.target.checked)}
+              className="accent-emerald-600 dark:accent-emerald-500"
+            />
+            <div>
+              <div className="font-medium">Launch SlimDock at system login</div>
+              <div className="text-[11px] text-slate-500 dark:text-zinc-500">
+                {isMac
+                  ? "Writes ~/Library/LaunchAgents/com.slimdock.desktop.plist"
+                  : isLinux
+                  ? "Writes ~/.config/autostart/slimdock.desktop"
+                  : "Writes HKCU\\...\\CurrentVersion\\Run\\SlimDock"}
+              </div>
+            </div>
+          </label>
+
+          <label className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-950/50 px-3 py-2.5 flex items-center gap-2.5 cursor-pointer text-slate-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              disabled={startupBusy || !localAppCfg}
+              checked={localAppCfg?.start_minimized_at_login ?? true}
+              onChange={(e) =>
+                handleSaveStartupPrefs({
+                  start_minimized_at_login: e.target.checked,
+                })
+              }
+              className="accent-emerald-600 dark:accent-emerald-500"
+            />
+            <div>
+              <div className="font-medium">
+                Start minimized to System Tray (--minimized)
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-zinc-500">
+                Keep UI hidden in tray when launched automatically at boot
+              </div>
+            </div>
+          </label>
+
+          <label className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-950/50 px-3 py-2.5 flex items-center gap-2.5 cursor-pointer text-slate-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              disabled={startupBusy || !localAppCfg}
+              checked={localAppCfg?.minimize_to_tray ?? true}
+              onChange={(e) =>
+                handleSaveStartupPrefs({
+                  minimize_to_tray: e.target.checked,
+                })
+              }
+              className="accent-emerald-600 dark:accent-emerald-500"
+            />
+            <div>
+              <div className="font-medium">
+                Minimize window to System Tray on close
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-zinc-500">
+                Keep Wake-on-Connect proxy &amp; Auto-Sleep watchdog alive
+              </div>
+            </div>
+          </label>
+
+          <label className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-950/50 px-3 py-2.5 flex items-center gap-2.5 cursor-pointer text-slate-800 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              disabled={startupBusy || !localAppCfg}
+              checked={localAppCfg?.auto_start_engine_on_launch ?? false}
+              onChange={(e) =>
+                handleSaveStartupPrefs({
+                  auto_start_engine_on_launch: e.target.checked,
+                })
+              }
+              className="accent-emerald-600 dark:accent-emerald-500"
+            />
+            <div>
+              <div className="font-medium">
+                Auto-start Docker Engine when SlimDock launches
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-zinc-500">
+                Off by default (0% CPU via Wake-on-Connect proxy)
+              </div>
+            </div>
+          </label>
+        </div>
       </div>
 
       {!isLinux && (
@@ -656,21 +858,6 @@ export function Settings({
                 </label>
               )}
 
-              <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={localAppCfg.minimize_to_tray}
-                  onChange={(e) =>
-                    setLocalAppCfg({
-                      ...localAppCfg,
-                      minimize_to_tray: e.target.checked,
-                    })
-                  }
-                  className="accent-emerald-600 dark:accent-emerald-500"
-                />
-                Minimize window to System Tray on close
-              </label>
-
               {isWindows && (
                 <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer">
                   <input
@@ -687,20 +874,6 @@ export function Settings({
                   Bind default `\\.\pipe\docker_engine` Named Pipe
                 </label>
               )}
-
-              <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={launchAtStartup}
-                  onChange={(e) => setLaunchAtStartup(e.target.checked)}
-                  className="accent-emerald-600 dark:accent-emerald-500"
-                />
-                {isMac
-                  ? "Launch SlimDock minimized at macOS login (LaunchAgent)"
-                  : isLinux
-                  ? "Launch SlimDock minimized at desktop login (XDG Autostart)"
-                  : "Launch SlimDock minimized at Windows startup"}
-              </label>
 
               <button
                 disabled={saving}

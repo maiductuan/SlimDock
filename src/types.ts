@@ -53,6 +53,19 @@ export interface ContainerSummary {
   ports: PortMapping[];
 }
 
+export interface ContainerStats {
+  id: string;
+  cpu_percent: number;
+  mem_usage_bytes: number;
+  mem_limit_bytes: number;
+  mem_percent: number;
+  net_rx_bytes: number;
+  net_tx_bytes: number;
+  block_read_bytes: number;
+  block_write_bytes: number;
+  pids: number;
+}
+
 export interface ImageSummary {
   id: string;
   short_id: string;
@@ -369,6 +382,8 @@ export interface AppConfig {
   pending_setup_after_reboot?: boolean;
   vm_memory_gb?: number | null;
   vm_cpus?: number | null;
+  start_minimized_at_login?: boolean;
+  auto_start_engine_on_launch?: boolean;
 }
 
 export type BootstrapAction =

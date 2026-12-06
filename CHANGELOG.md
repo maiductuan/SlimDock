@@ -4,6 +4,21 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-06
+
+### Added
+- **Docker Networks Management**:
+  - Full **Networks** page with filtering, **Create Network** (`bridge`, `overlay`, `macvlan`, `ipvlan`, custom IPAM subnet/gateway, `attachable`, `internal`, IPv6), **Prune Unused Networks**, system network deletion guard (`bridge`, `host`, `none`), and **Network Details Drawer** (Overview, Connected Containers with Connect/Disconnect, Inspect JSON).
+- **Volume Details, File Explorer & Backup**:
+  - Added `create_volume`, `df()`-enriched size/ref counts, and a 3-tab **Volume Details Drawer** (**Overview** with mounted containers & 1-click **Export Backup `.tar`**, interactive **Files** explorer with breadcrumb navigation, and **Inspect JSON**).
+- **Docker Data Migration Wizard**:
+  - Auto-discovers Docker Desktop, Colima, OrbStack, Rancher Desktop, and Linux/Podman sockets (plus custom endpoints) and streams Volumes (`tar`) & Images directly into SlimDock with live progress reporting.
+- **In-App GitHub Releases Auto-Updater**:
+  - Automatic background check & 1-click **Download, Install & Restart** (`UpdateModal`) with GitHub HTML fallback when API rate limits apply, supporting Windows silent NSIS/MSI install + relaunch, macOS `.app.tar.gz`/`.dmg`, and Linux AppImage/DEB/RPM.
+- **Live Container Stats, Startup Controls & Single-Instance**:
+  - Live `CPU %`, `RAM`, Network RX/TX, Block I/O, and PIDs badges + **Stats** tab in Containers; `tauri-plugin-single-instance` focus guard; dedicated **Startup & System Tray** instant toggles (including optional `--minimized` and auto-start engine on launch).
+  - Pre-paint theme script + splash loader in `index.html`, top loading bar, shimmer table skeletons, and non-intrusive `Optional` badges for host Docker CLI when an Engine VM is already running.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

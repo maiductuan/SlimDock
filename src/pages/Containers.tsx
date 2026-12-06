@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,11 +17,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, formatTimeAgo } from "../api";
-import type { ContainerSummary } from "../types";
+import { api, formatBytes, formatTimeAgo } from "../api";
+import type { ContainerStats, ContainerSummary } from "../types";
 
 interface ContainersProps {
   containers: ContainerSummary[];
+  loading?: boolean;
+  refreshing?: boolean;
   onRefresh: () => void;
 }
 
@@ -31,7 +34,12 @@ interface ContainerGroup {
   items: ContainerSummary[];
 }
 
-export function Containers({ containers, onRefresh }: ContainersProps) {
+export function Containers({
+  containers,
+  loading = false,
+  refreshing = false,
+  onRefresh,
+}: ContainersProps) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "running" | "stopped">("all");
   const [groupCompose, setGroupCompose] = useState(true);
@@ -42,18 +50,65 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [statsMap, setStatsMap] = useState<Record<string, ContainerStats>>({});
+  const [statsLoading, setStatsLoading] = useState(false);
+
   const [selected, setSelected] = useState<ContainerSummary | null>(null);
-  const [drawerTab, setDrawerTab] = useState<"logs" | "exec" | "inspect">(
-    "logs"
-  );
+  const [drawerTab, setDrawerTab] = useState<
+    "logs" | "stats" | "exec" | "inspect"
+  >("logs");
   const [logTail, setLogTail] = useState(150);
   const [logsText, setLogsText] = useState("");
   const [inspectText, setInspectText] = useState("");
+  const [drawerStats, setDrawerStats] = useState<ContainerStats | null>(null);
   const [execCmd, setExecCmd] = useState("ls -la");
   const [execOut, setExecOut] = useState("");
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [copiedPort, setCopiedPort] = useState<string | null>(null);
+
+  const runningIdsKey = useMemo(
+    () =>
+      containers
+        .filter((c) => c.state === "running")
+        .map((c) => c.id)
+        .sort()
+        .join(","),
+    [containers]
+  );
+
+  useEffect(() => {
+    if (!runningIdsKey) {
+      setStatsMap({});
+      return;
+    }
+    let cancelled = false;
+    async function pullStats() {
+      setStatsLoading(true);
+      try {
+        const res = await api.listRunningContainerStats();
+        if (!cancelled) {
+          setStatsMap(res);
+        }
+      } catch {
+        // Ignore transient stats errors while daemon warms up
+      } finally {
+        if (!cancelled) {
+          setStatsLoading(false);
+        }
+      }
+    }
+    pullStats();
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        pullStats();
+      }
+    }, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [runningIdsKey]);
 
   function copyPortUrl(port: string) {
     const cleanPort = port.split(":")[0];
@@ -165,7 +220,7 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
 
   async function openDrawer(
     c: ContainerSummary,
-    tab: "logs" | "exec" | "inspect",
+    tab: "logs" | "stats" | "exec" | "inspect",
     tailOverride?: number
   ) {
     const isNewContainer = selected?.id !== c.id;
@@ -177,6 +232,7 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
       setLogsText("");
       setInspectText("");
       setExecOut("");
+      setDrawerStats(statsMap[c.id] ?? null);
     }
 
     if (tab === "exec") {
@@ -188,6 +244,14 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
       if (tab === "logs") {
         const text = await api.getContainerLogs(c.id, tailOverride ?? logTail);
         setLogsText(text || "(no logs yet)");
+      } else if (tab === "stats") {
+        if (c.state === "running") {
+          const st = await api.getContainerStats(c.id);
+          setDrawerStats(st);
+          setStatsMap((prev) => ({ ...prev, [c.id]: st }));
+        } else {
+          setDrawerStats(null);
+        }
       } else if (tab === "inspect") {
         const json = await api.inspectContainer(c.id);
         setInspectText(json);
@@ -288,7 +352,9 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
             className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300"
             title="Refresh"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
           </button>
         </div>
       </div>
@@ -299,7 +365,23 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
         </div>
       )}
 
-      <div className="space-y-3">
+      {loading && containers.length === 0 ? (
+        <div className="space-y-3 animate-pulse">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={`csk-${i}`}
+              className="rounded-xl border border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-900/40 p-4 flex items-center justify-between gap-4"
+            >
+              <div className="space-y-2 flex-1">
+                <div className="h-4 w-44 rounded bg-slate-200 dark:bg-zinc-800" />
+                <div className="h-3 w-72 rounded bg-slate-100 dark:bg-zinc-800/70" />
+              </div>
+              <div className="h-7 w-28 rounded bg-slate-200 dark:bg-zinc-800" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-3">
         {grouped.map((group) => {
           const isExpanded =
             !groupCompose ||
@@ -504,6 +586,29 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
                                   {copiedPort === p ? "Copied!" : p}
                                 </button>
                               ))}
+                              {isRunning &&
+                                (statsMap[c.id] ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDrawer(c, "stats")}
+                                    className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 dark:bg-emerald-500/10 dark:border-emerald-500/25 dark:text-emerald-300 font-mono text-[11px]"
+                                    title="View live CPU, RAM & I/O stats"
+                                  >
+                                    <Activity className="w-3 h-3" />
+                                    <span>
+                                      {statsMap[c.id].cpu_percent.toFixed(1)}%
+                                      CPU
+                                    </span>
+                                    <span className="opacity-50">·</span>
+                                    <span>
+                                      {formatBytes(
+                                        statsMap[c.id].mem_usage_bytes
+                                      )}
+                                    </span>
+                                  </button>
+                                ) : statsLoading ? (
+                                  <span className="h-4 w-24 rounded bg-slate-200 dark:bg-zinc-800 animate-pulse inline-block" />
+                                ) : null)}
                             </div>
                           </div>
 
@@ -570,7 +675,8 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
 
       {selected && (
         <div className="fixed inset-0 z-50 bg-slate-900/35 dark:bg-black/60 backdrop-blur-xs flex justify-end">
@@ -593,7 +699,7 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
             </div>
 
             <div className="px-5 pt-2 border-b border-slate-200 dark:border-zinc-800 flex gap-4 text-xs">
-              {(["logs", "exec", "inspect"] as const).map((t) => (
+              {(["logs", "stats", "exec", "inspect"] as const).map((t) => (
                 <button
                   key={t}
                   onClick={() => openDrawer(selected, t)}
@@ -657,6 +763,109 @@ export function Containers({ containers, onRefresh }: ContainersProps) {
                   <pre className="whitespace-pre-wrap break-all text-slate-800 bg-slate-50 border border-slate-200 dark:text-zinc-300 dark:bg-zinc-900/60 dark:border-zinc-800 p-3 rounded-lg leading-relaxed">
                     {drawerBusy && !logsText ? "Fetching logs..." : logsText}
                   </pre>
+                </div>
+              )}
+
+              {drawerTab === "stats" && (
+                <div className="space-y-4 font-sans">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800 dark:text-zinc-200 inline-flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Live Resource Usage
+                    </span>
+                    <button
+                      disabled={drawerBusy || selected.state !== "running"}
+                      onClick={() => openDrawer(selected, "stats")}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 border border-slate-200 text-slate-700 hover:bg-slate-200 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-300 disabled:opacity-40"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${drawerBusy ? "animate-spin" : ""}`}
+                      />
+                      Sample Now
+                    </button>
+                  </div>
+
+                  {selected.state !== "running" ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-900/40 p-6 text-center text-slate-500 dark:text-zinc-500">
+                      Container is not running (`{selected.state}`). Start it to
+                      measure live CPU, RAM &amp; I/O.
+                    </div>
+                  ) : drawerBusy && !drawerStats ? (
+                    <div className="py-10 text-center text-slate-500 dark:text-zinc-500 font-mono">
+                      Sampling container metrics...
+                    </div>
+                  ) : drawerStats ? (
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-900/40 p-3.5 space-y-2">
+                        <div className="flex justify-between font-mono text-xs">
+                          <span className="text-slate-600 dark:text-zinc-400">
+                            CPU Utilization
+                          </span>
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                            {drawerStats.cpu_percent.toFixed(2)}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-500 transition-all"
+                            style={{
+                              width: `${Math.min(100, drawerStats.cpu_percent)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-900/40 p-3.5 space-y-2">
+                        <div className="flex justify-between font-mono text-xs">
+                          <span className="text-slate-600 dark:text-zinc-400">
+                            Memory Usage
+                          </span>
+                          <span className="font-semibold text-sky-700 dark:text-cyan-300">
+                            {formatBytes(drawerStats.mem_usage_bytes)} /{" "}
+                            {formatBytes(drawerStats.mem_limit_bytes)} (
+                            {drawerStats.mem_percent.toFixed(1)}%)
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
+                          <div
+                            className="h-full bg-sky-500 dark:bg-cyan-400 transition-all"
+                            style={{
+                              width: `${Math.min(100, drawerStats.mem_percent)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2.5 font-mono text-xs">
+                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-900/40 p-3">
+                          <div className="text-[11px] font-sans text-slate-500 dark:text-zinc-500">
+                            Network RX / TX
+                          </div>
+                          <div className="mt-1 text-slate-900 dark:text-zinc-100">
+                            {formatBytes(drawerStats.net_rx_bytes)} /{" "}
+                            {formatBytes(drawerStats.net_tx_bytes)}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-900/40 p-3">
+                          <div className="text-[11px] font-sans text-slate-500 dark:text-zinc-500">
+                            Block Read / Write
+                          </div>
+                          <div className="mt-1 text-slate-900 dark:text-zinc-100">
+                            {formatBytes(drawerStats.block_read_bytes)} /{" "}
+                            {formatBytes(drawerStats.block_write_bytes)}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 dark:border-zinc-800 dark:bg-zinc-900/40 p-3">
+                          <div className="text-[11px] font-sans text-slate-500 dark:text-zinc-500">
+                            PIDs
+                          </div>
+                          <div className="mt-1 text-slate-900 dark:text-zinc-100">
+                            {drawerStats.pids}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               )}
 

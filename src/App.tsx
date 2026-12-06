@@ -89,6 +89,12 @@ export default function App() {
   const [lastTrim, setLastTrim] = useState<ReclaimResult | null>(null);
   const [bannerErr, setBannerErr] = useState<string | null>(null);
 
+  const [loadingTab, setLoadingTab] = useState<NavTab | null>("dashboard");
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [loadedTabs, setLoadedTabs] = useState<Partial<Record<NavTab, boolean>>>(
+    {}
+  );
+
   const refreshInFlightRef = useRef(false);
   const autoWizardPromptedRef = useRef(false);
 
@@ -145,15 +151,24 @@ export default function App() {
           setDisk(await api.getDiskOverview());
         }
       }
+      setLoadedTabs((prev) => ({ ...prev, [tab]: true }));
     } catch (e) {
       setBannerErr(String(e));
     }
   }, []);
 
   const refreshAll = useCallback(
-    async (includeDisk = true, forceConfig = false) => {
+    async (
+      includeDisk = true,
+      forceConfig = false,
+      showLoading = false
+    ) => {
       if (refreshInFlightRef.current) return;
       refreshInFlightRef.current = true;
+      const targetTab = activeTabRef.current;
+      if (showLoading) {
+        setLoadingTab(targetTab);
+      }
       try {
         const [ov, pxy, cfg] = await Promise.all([
           api.getOverview(),
@@ -169,24 +184,29 @@ export default function App() {
         }
 
         if (ov.engine_state.state === "Running") {
-          await refreshTabData(activeTabRef.current, includeDisk);
+          await refreshTabData(targetTab, includeDisk);
+        } else {
+          setLoadedTabs((prev) => ({ ...prev, [targetTab]: true }));
         }
         setBannerErr(null);
       } catch (e) {
         setBannerErr(String(e));
       } finally {
+        setInitialLoaded(true);
+        setLoadingTab(null);
         refreshInFlightRef.current = false;
       }
     },
     [refreshTabData]
   );
 
-  // Initial environment readiness check (prompts SetupWizard on clean machines)
+  // Initial environment readiness check (prompts SetupWizard only when VM/WSL2 setup is needed, never for optional CLI)
   useEffect(() => {
     refreshEnv().then((env) => {
       if (
         env &&
         env.recommended_action !== "Ready" &&
+        env.recommended_action !== "InstallCliOnly" &&
         !autoWizardPromptedRef.current
       ) {
         autoWizardPromptedRef.current = true;
@@ -205,7 +225,7 @@ export default function App() {
 
   // Initial load + load data whenever user switches tabs
   useEffect(() => {
-    refreshAll(true);
+    refreshAll(true, false, true);
   }, [activeTab, refreshAll]);
 
   // Visibility-aware adaptive poll: 5s when Running, 15s when Sleeping/Stopped, paused when hidden in tray
@@ -325,7 +345,12 @@ export default function App() {
         onOpenUpdate={() => setShowUpdateModal(true)}
       />
 
-      <main className="flex-1 overflow-y-auto p-6">
+      <main className="flex-1 overflow-y-auto p-6 relative">
+        {(loadingTab !== null || !initialLoaded) && (
+          <div className="fixed top-0 left-60 right-0 h-0.5 z-40 overflow-hidden bg-emerald-500/15">
+            <div className="h-full bg-emerald-500 slimdock-indeterminate-bar" />
+          </div>
+        )}
         {bannerErr && (
           <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 px-4 py-2.5 text-xs flex items-center justify-between gap-2">
             <span className="break-all">{bannerErr}</span>
@@ -345,10 +370,12 @@ export default function App() {
             disk={disk}
             proxyStatus={proxyStatus}
             envStatus={envStatus}
+            loading={!loadedTabs.dashboard}
+            refreshing={loadingTab === "dashboard"}
             busyEngine={busyEngine}
             trimBusy={trimBusy}
             lastTrim={lastTrim}
-            onRefresh={() => refreshAll(true)}
+            onRefresh={() => refreshAll(true, false, true)}
             onStartEngine={handleStartEngine}
             onSleepEngine={handleSleepEngine}
             onQuickTrim={handleQuickTrim}
@@ -363,7 +390,9 @@ export default function App() {
         {activeTab === "containers" && (
           <Containers
             containers={containers}
-            onRefresh={() => refreshAll(false)}
+            loading={!loadedTabs.containers}
+            refreshing={loadingTab === "containers"}
+            onRefresh={() => refreshAll(false, false, true)}
           />
         )}
 
@@ -371,14 +400,18 @@ export default function App() {
           <Images
             images={images}
             pullProgress={pullProgress}
-            onRefresh={() => refreshAll(false)}
+            loading={!loadedTabs.images}
+            refreshing={loadingTab === "images"}
+            onRefresh={() => refreshAll(false, false, true)}
           />
         )}
 
         {activeTab === "volumes" && (
           <Volumes
             volumes={volumes}
-            onRefresh={() => refreshAll(false)}
+            loading={!loadedTabs.volumes}
+            refreshing={loadingTab === "volumes"}
+            onRefresh={() => refreshAll(false, false, true)}
             onOpenMigration={() => setShowMigrationModal(true)}
           />
         )}
@@ -387,7 +420,9 @@ export default function App() {
           <Networks
             networks={networks}
             containers={containers}
-            onRefresh={() => refreshAll(false)}
+            loading={!loadedTabs.networks}
+            refreshing={loadingTab === "networks"}
+            onRefresh={() => refreshAll(false, false, true)}
           />
         )}
 
@@ -396,7 +431,9 @@ export default function App() {
             disk={disk}
             appConfig={appConfig}
             platform={overview?.platform ?? envStatus?.platform ?? "windows"}
-            onRefresh={() => refreshAll(true)}
+            loading={!loadedTabs.disk}
+            refreshing={loadingTab === "disk"}
+            onRefresh={() => refreshAll(true, false, true)}
           />
         )}
 
@@ -408,7 +445,7 @@ export default function App() {
             provisionProgress={provisionProgress}
             updateInfo={updateInfo}
             checkingUpdate={checkingUpdate}
-            appVersion={overview?.app_version ?? "0.2.0"}
+            appVersion={overview?.app_version ?? "0.3.0"}
             onEngineChanged={() => {
               refreshEnv();
               refreshAll(true, true);

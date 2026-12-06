@@ -22,15 +22,30 @@ pub fn run() {
         .init();
 
     let app_config = load_app_config();
+    let auto_start_engine = app_config.auto_start_engine_on_launch;
     let app_state = AppState::new(app_config);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
         .manage(app_state.clone())
         .setup(move |app| {
             let state_clone = app_state.clone();
             tauri::async_runtime::spawn(async move {
                 spawn_proxy_and_watchdog(state_clone);
             });
+
+            if auto_start_engine {
+                let state_boot = app_state.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = state_boot.ensure_awake().await;
+                });
+            }
 
             setup_tray(app, app_state.clone())?;
             if std::env::args().any(|a| a == "--minimized") {
@@ -57,6 +72,8 @@ pub fn run() {
             docker_api::get_container_logs,
             docker_api::exec_container_command,
             docker_api::inspect_container,
+            docker_api::get_container_stats,
+            docker_api::list_running_container_stats,
             docker_api::list_images,
             docker_api::get_image_details,
             docker_api::pull_image,

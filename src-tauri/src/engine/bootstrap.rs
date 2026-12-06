@@ -953,7 +953,7 @@ if ($LASTEXITCODE -ne 0) {
         val.is_ok()
     }
 
-    pub fn set_launch_at_startup(enable: bool) -> Result<(), String> {
+    pub fn set_launch_at_startup(enable: bool, minimized: bool) -> Result<(), String> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (run_key, _) = hkcu
             .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
@@ -962,7 +962,11 @@ if ($LASTEXITCODE -ne 0) {
         if enable {
             let exe = std::env::current_exe()
                 .map_err(|e| format!("Failed to locate SlimDock executable: {e}"))?;
-            let value = format!("\"{}\" --minimized", exe.to_string_lossy());
+            let value = if minimized {
+                format!("\"{}\" --minimized", exe.to_string_lossy())
+            } else {
+                format!("\"{}\"", exe.to_string_lossy())
+            };
             run_key
                 .set_value("SlimDock", &value)
                 .map_err(|e| format!("Failed to enable startup entry: {e}"))?;
@@ -1194,7 +1198,7 @@ fi
         autostart_desktop_path().exists()
     }
 
-    pub fn set_launch_at_startup(enable: bool) -> Result<(), String> {
+    pub fn set_launch_at_startup(enable: bool, minimized: bool) -> Result<(), String> {
         let path = autostart_desktop_path();
         if enable {
             if let Some(parent) = path.parent() {
@@ -1203,7 +1207,7 @@ fi
             }
             let exe = std::env::current_exe()
                 .map_err(|e| format!("Failed to locate SlimDock executable: {e}"))?;
-            let content = build_xdg_autostart_desktop(&exe.to_string_lossy());
+            let content = build_xdg_autostart_desktop(&exe.to_string_lossy(), minimized);
             fs::write(&path, content)
                 .map_err(|e| format!("Failed to write autostart desktop entry: {e}"))
         } else {
@@ -1455,7 +1459,7 @@ mod imp {
         launch_agent_plist_path().exists()
     }
 
-    pub fn set_launch_at_startup(enable: bool) -> Result<(), String> {
+    pub fn set_launch_at_startup(enable: bool, minimized: bool) -> Result<(), String> {
         let path = launch_agent_plist_path();
         if enable {
             if let Some(parent) = path.parent() {
@@ -1464,7 +1468,7 @@ mod imp {
             }
             let exe = std::env::current_exe()
                 .map_err(|e| format!("Failed to locate SlimDock executable: {e}"))?;
-            let plist = build_launch_agent_plist(&exe.to_string_lossy());
+            let plist = build_launch_agent_plist(&exe.to_string_lossy(), minimized);
             fs::write(&path, plist)
                 .map_err(|e| format!("Failed to write LaunchAgent plist: {e}"))
         } else {
@@ -1532,7 +1536,7 @@ mod imp {
         false
     }
 
-    pub fn set_launch_at_startup(_enable: bool) -> Result<(), String> {
+    pub fn set_launch_at_startup(_enable: bool, _minimized: bool) -> Result<(), String> {
         Err("Unsupported OS".to_string())
     }
 }

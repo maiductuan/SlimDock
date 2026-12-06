@@ -37,3 +37,17 @@
     background: #3f3f46;
   }
 }
+
+@keyframes slimdock-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.slimdock-indeterminate-bar {
+  width: 40%;
+  animation: slimdock-indeterminate 1.05s ease-in-out infinite;
+}

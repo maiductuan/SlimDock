@@ -4,9 +4,72 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SlimDock</title>
+    <script>
+      if (localStorage.getItem("slimdock-theme") === "dark") {
+        document.documentElement.classList.add("dark");
+      }
+    </script>
+    <style>
+      @keyframes slimdock-pulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.55; transform: scale(0.95); }
+      }
+      @keyframes slimdock-bar {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(300%); }
+      }
+      .slimdock-boot {
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      .slimdock-boot-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #10b981, #06b6d4);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: slimdock-pulse 1.4s ease-in-out infinite;
+        box-shadow: 0 8px 24px rgba(16, 185, 129, 0.25);
+      }
+      .slimdock-boot-track {
+        width: 140px;
+        height: 3px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.25);
+        overflow: hidden;
+      }
+      .slimdock-boot-fill {
+        width: 45%;
+        height: 100%;
+        border-radius: 999px;
+        background: #10b981;
+        animation: slimdock-bar 1.1s ease-in-out infinite;
+      }
+    </style>
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100 antialiased selection:bg-emerald-500/20 selection:text-emerald-900 dark:selection:text-emerald-200">
-    <div id="root"></div>
+    <div id="root">
+      <div class="slimdock-boot">
+        <div class="slimdock-boot-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="white" stroke="white" stroke-width="1.5">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+        </div>
+        <div style="font-size: 13px; font-weight: 600; opacity: 0.85;">
+          Loading SlimDock...
+        </div>
+        <div class="slimdock-boot-track">
+          <div class="slimdock-boot-fill"></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

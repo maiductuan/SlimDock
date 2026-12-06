@@ -10,8 +10,9 @@ use crate::proxy::{
     primary_endpoint_label, secondary_endpoint_label, AppState, ProxyStatus,
 };
 use bollard::container::{
-    InspectContainerOptions, ListContainersOptions, LogsOptions, PruneContainersOptions,
-    RemoveContainerOptions, RestartContainerOptions, StartContainerOptions, StopContainerOptions,
+    InspectContainerOptions, ListContainersOptions, LogsOptions, MemoryStatsStats,
+    PruneContainersOptions, RemoveContainerOptions, RestartContainerOptions, StartContainerOptions,
+    Stats, StatsOptions, StopContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::image::{
@@ -26,7 +27,7 @@ use bollard::volume::{
     CreateVolumeOptions, ListVolumesOptions, PruneVolumesOptions, RemoveVolumeOptions,
 };
 use bollard::Docker;
-use futures_util::future::try_join_all;
+use futures_util::future::{join_all, try_join_all};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -586,6 +587,183 @@ pub async fn inspect_container(
         .await
         .map_err(|e| format!("Inspect failed: {e}"))?;
     serde_json::to_string_pretty(&info).map_err(|e| format!("Serialize error: {e}"))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContainerStatsDto {
+    pub id: String,
+    pub cpu_percent: f64,
+    pub mem_usage_bytes: u64,
+    pub mem_limit_bytes: u64,
+    pub mem_percent: f64,
+    pub net_rx_bytes: u64,
+    pub net_tx_bytes: u64,
+    pub block_read_bytes: u64,
+    pub block_write_bytes: u64,
+    pub pids: u64,
+}
+
+pub fn compute_cpu_and_mem_percents(
+    cpu_delta: u64,
+    system_delta: u64,
+    online_cpus: u64,
+    mem_usage: u64,
+    mem_limit: u64,
+) -> (f64, f64) {
+    let cpu_percent = if system_delta > 0 && cpu_delta > 0 {
+        let cpus = online_cpus.max(1) as f64;
+        ((cpu_delta as f64) / (system_delta as f64)) * cpus * 100.0
+    } else {
+        0.0
+    };
+    let mem_percent = if mem_limit > 0 {
+        ((mem_usage as f64) / (mem_limit as f64)) * 100.0
+    } else {
+        0.0
+    };
+    (cpu_percent, mem_percent)
+}
+
+fn map_bollard_stats(id: String, s: Stats) -> ContainerStatsDto {
+    let cpu_delta = s
+        .cpu_stats
+        .cpu_usage
+        .total_usage
+        .saturating_sub(s.precpu_stats.cpu_usage.total_usage);
+    let system_delta = s
+        .cpu_stats
+        .system_cpu_usage
+        .unwrap_or(0)
+        .saturating_sub(s.precpu_stats.system_cpu_usage.unwrap_or(0));
+    let online_cpus = s
+        .cpu_stats
+        .online_cpus
+        .filter(|&c| c > 0)
+        .or_else(|| {
+            s.cpu_stats
+                .cpu_usage
+                .percpu_usage
+                .as_ref()
+                .map(|v| v.len() as u64)
+        })
+        .unwrap_or(1);
+
+    let raw_mem_usage = s.memory_stats.usage.unwrap_or(0);
+    let cache_bytes = match s.memory_stats.stats {
+        Some(MemoryStatsStats::V2(v2)) => v2.inactive_file,
+        Some(MemoryStatsStats::V1(v1)) => v1.total_inactive_file,
+        None => 0,
+    };
+    let mem_usage_bytes = raw_mem_usage.saturating_sub(cache_bytes);
+    let mem_limit_bytes = s.memory_stats.limit.unwrap_or(0);
+
+    let (cpu_percent, mem_percent) = compute_cpu_and_mem_percents(
+        cpu_delta,
+        system_delta,
+        online_cpus,
+        mem_usage_bytes,
+        mem_limit_bytes,
+    );
+
+    let (net_rx_bytes, net_tx_bytes) = if let Some(nets) = s.networks {
+        nets.values()
+            .fold((0u64, 0u64), |(rx, tx), n| (rx + n.rx_bytes, tx + n.tx_bytes))
+    } else if let Some(n) = s.network {
+        (n.rx_bytes, n.tx_bytes)
+    } else {
+        (0, 0)
+    };
+
+    let (block_read_bytes, block_write_bytes) = s
+        .blkio_stats
+        .io_service_bytes_recursive
+        .unwrap_or_default()
+        .into_iter()
+        .fold((0u64, 0u64), |(r, w), entry| {
+            if entry.op.eq_ignore_ascii_case("read") {
+                (r + entry.value, w)
+            } else if entry.op.eq_ignore_ascii_case("write") {
+                (r, w + entry.value)
+            } else {
+                (r, w)
+            }
+        });
+
+    ContainerStatsDto {
+        id,
+        cpu_percent,
+        mem_usage_bytes,
+        mem_limit_bytes,
+        mem_percent,
+        net_rx_bytes,
+        net_tx_bytes,
+        block_read_bytes,
+        block_write_bytes,
+        pids: s.pids_stats.current.unwrap_or(0),
+    }
+}
+
+#[tauri::command]
+pub async fn get_container_stats(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<ContainerStatsDto, String> {
+    let docker = state.docker().await?;
+    let mut stream = docker.stats(
+        &id,
+        Some(StatsOptions {
+            stream: false,
+            one_shot: false,
+        }),
+    );
+    match stream.next().await {
+        Some(Ok(stats)) => Ok(map_bollard_stats(id, stats)),
+        Some(Err(e)) => Err(format!("Failed to read container stats: {e}")),
+        None => Err("Container stats stream returned no data".to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn list_running_container_stats(
+    state: State<'_, Arc<AppState>>,
+) -> Result<HashMap<String, ContainerStatsDto>, String> {
+    let docker = state.docker().await?;
+    let mut filters = HashMap::new();
+    filters.insert("status".to_string(), vec!["running".to_string()]);
+    let running = docker
+        .list_containers(Some(ListContainersOptions {
+            all: false,
+            filters,
+            ..Default::default()
+        }))
+        .await
+        .map_err(|e| format!("Failed to list running containers: {e}"))?;
+
+    let tasks = running.into_iter().filter_map(|c| {
+        let id = c.id?;
+        let d = docker.clone();
+        Some(async move {
+            let fut = async {
+                let mut stream = d.stats(
+                    &id,
+                    Some(StatsOptions {
+                        stream: false,
+                        one_shot: false,
+                    }),
+                );
+                match stream.next().await {
+                    Some(Ok(s)) => Some((id.clone(), map_bollard_stats(id, s))),
+                    _ => None,
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), fut)
+                .await
+                .unwrap_or(None)
+        })
+    });
+
+    let results = join_all(tasks).await;
+    Ok(results.into_iter().flatten().collect())
 }
 
 #[tauri::command]
@@ -1997,8 +2175,25 @@ pub async fn get_launch_at_startup() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn set_launch_at_startup(enable: bool) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || bootstrap::set_launch_at_startup(enable))
+pub async fn set_launch_at_startup(enable: bool, minimized: Option<bool>) -> Result<(), String> {
+    let min = minimized.unwrap_or(true);
+    tokio::task::spawn_blocking(move || bootstrap::set_launch_at_startup(enable, min))
         .await
         .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+
+    #[test]
+    fn computes_container_cpu_and_mem_percents() {
+        let (cpu, mem) = compute_cpu_and_mem_percents(50_000_000, 100_000_000, 4, 256, 1024);
+        assert!((cpu - 200.0).abs() < 0.01);
+        assert!((mem - 25.0).abs() < 0.01);
+
+        let (cpu_zero, mem_zero) = compute_cpu_and_mem_percents(0, 0, 2, 100, 0);
+        assert_eq!(cpu_zero, 0.0);
+        assert_eq!(mem_zero, 0.0);
+    }
 }

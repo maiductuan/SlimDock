@@ -95,11 +95,16 @@ probes:
     )
 }
 
-pub fn build_launch_agent_plist(exe_path: &str) -> String {
+pub fn build_launch_agent_plist(exe_path: &str, minimized: bool) -> String {
     let escaped = exe_path
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let min_arg = if minimized {
+        "\n    <string>--minimized</string>"
+    } else {
+        ""
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -109,8 +114,7 @@ pub fn build_launch_agent_plist(exe_path: &str) -> String {
   <string>com.slimdock.desktop</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{escaped}</string>
-    <string>--minimized</string>
+    <string>{escaped}</string>{min_arg}
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -605,10 +609,15 @@ mod tests {
 
     #[test]
     fn generates_macos_launch_agent_plist() {
-        let plist = build_launch_agent_plist("/Applications/SlimDock.app/Contents/MacOS/slimdock");
-        assert!(plist.contains("<string>com.slimdock.desktop</string>"));
-        assert!(plist.contains("<string>--minimized</string>"));
-        assert!(plist.contains("<true/>"));
+        let plist_min =
+            build_launch_agent_plist("/Applications/SlimDock.app/Contents/MacOS/slimdock", true);
+        assert!(plist_min.contains("<string>com.slimdock.desktop</string>"));
+        assert!(plist_min.contains("<string>--minimized</string>"));
+        assert!(plist_min.contains("<true/>"));
+
+        let plist_normal =
+            build_launch_agent_plist("/Applications/SlimDock.app/Contents/MacOS/slimdock", false);
+        assert!(!plist_normal.contains("--minimized"));
     }
 
     #[test]

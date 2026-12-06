@@ -24,6 +24,8 @@ interface DashboardProps {
   disk: DiskOverview | null;
   proxyStatus: ProxyStatus | null;
   envStatus: EnvironmentStatus | null;
+  loading?: boolean;
+  refreshing?: boolean;
   busyEngine: boolean;
   trimBusy: boolean;
   lastTrim: ReclaimResult | null;
@@ -40,6 +42,8 @@ export function Dashboard({
   disk,
   proxyStatus,
   envStatus,
+  loading = false,
+  refreshing = false,
   busyEngine,
   trimBusy,
   lastTrim,
@@ -75,7 +79,9 @@ export function Dashboard({
             onClick={onRefresh}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-800 transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
             Refresh
           </button>
           {isRunning ? (
@@ -100,7 +106,9 @@ export function Dashboard({
         </div>
       </div>
 
-      {envStatus && envStatus.recommended_action !== "Ready" && (
+      {envStatus &&
+        envStatus.recommended_action !== "Ready" &&
+        envStatus.recommended_action !== "InstallCliOnly" && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/80 dark:border-amber-500/30 dark:bg-amber-500/10 p-4 flex items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 shrink-0">
@@ -156,7 +164,21 @@ export function Dashboard({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+      {loading && !overview ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 animate-pulse">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={`dk-${i}`}
+              className="rounded-xl border border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-900/50 p-4 space-y-2.5"
+            >
+              <div className="h-3.5 w-24 rounded bg-slate-200 dark:bg-zinc-800" />
+              <div className="h-7 w-28 rounded bg-slate-200 dark:bg-zinc-800" />
+              <div className="h-3 w-36 rounded bg-slate-100 dark:bg-zinc-800/70" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-4">
           <div className="flex items-center justify-between text-slate-500 dark:text-zinc-400 text-xs">
             <span>Engine & Memory</span>
@@ -197,7 +219,7 @@ export function Dashboard({
           className="cursor-pointer rounded-xl border border-slate-200 bg-white shadow-xs hover:border-slate-300 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:hover:border-zinc-700 dark:shadow-none transition-colors p-4"
         >
           <div className="flex items-center justify-between text-slate-500 dark:text-zinc-400 text-xs">
-            <span>Images & Volumes</span>
+            <span>Images, Volumes &amp; Networks</span>
             <Layers className="w-4 h-4 text-violet-600 dark:text-violet-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100">
@@ -208,7 +230,8 @@ export function Dashboard({
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-zinc-500 font-mono">
             {overview?.volumes_count ?? 0} volumes ·{" "}
-            {disk ? formatBytes(disk.images_bytes) : "—"}
+            {overview?.networks_count ?? 0} networks
+            {disk ? ` · ${formatBytes(disk.images_bytes)}` : ""}
           </div>
         </div>
 
@@ -245,6 +268,7 @@ export function Dashboard({
           </div>
         </div>
       </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 space-y-4">

@@ -17,6 +17,8 @@ import type { ImageDetails, ImageSummary, PullProgressEvent } from "../types";
 interface ImagesProps {
   images: ImageSummary[];
   pullProgress: PullProgressEvent | null;
+  loading?: boolean;
+  refreshing?: boolean;
   onRefresh: () => void;
 }
 
@@ -36,7 +38,13 @@ function formatIsoDate(iso: string | null): string {
   return d.toLocaleString();
 }
 
-export function Images({ images, pullProgress, onRefresh }: ImagesProps) {
+export function Images({
+  images,
+  pullProgress,
+  loading = false,
+  refreshing = false,
+  onRefresh,
+}: ImagesProps) {
   const [search, setSearch] = useState("");
   const [pullName, setPullName] = useState("");
   const [pulling, setPulling] = useState(false);
@@ -186,7 +194,9 @@ export function Images({ images, pullProgress, onRefresh }: ImagesProps) {
             className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300"
             title="Refresh"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
           </button>
         </div>
       </div>
@@ -224,7 +234,27 @@ export function Images({ images, pullProgress, onRefresh }: ImagesProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
-            {filteredImages.length === 0 ? (
+            {loading && images.length === 0 ? (
+              Array.from({ length: 5 }).map((_, i) => (
+                <tr key={`sk-${i}`} className="animate-pulse">
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-48 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-20 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="h-3.5 w-16 rounded bg-slate-200 dark:bg-zinc-800" />
+                  </td>
+                  <td className="px-4 py-3.5 text-right">
+                    <div className="h-6 w-20 rounded bg-slate-200 dark:bg-zinc-800 ml-auto" />
+                  </td>
+                </tr>
+              ))
+            ) : filteredImages.length === 0 ? (
               <tr>
                 <td
                   colSpan={5}

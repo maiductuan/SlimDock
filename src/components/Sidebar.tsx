@@ -102,7 +102,7 @@ export function Sidebar({
               SlimDock
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono truncate">
-              v{overview?.app_version ?? "0.2.0"} ·{" "}
+              v{overview?.app_version ?? "0.3.0"} ·{" "}
               {overview?.platform_label ?? "Container Engine"}
             </div>
           </div>

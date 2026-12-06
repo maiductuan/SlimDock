@@ -13,6 +13,8 @@ interface DiskOptimizerProps {
   disk: DiskOverview | null;
   appConfig: AppConfig | null;
   platform: PlatformKind;
+  loading?: boolean;
+  refreshing?: boolean;
   onRefresh: () => void;
 }
 
@@ -20,6 +22,8 @@ export function DiskOptimizer({
   disk,
   appConfig,
   platform,
+  loading = false,
+  refreshing = false,
   onRefresh,
 }: DiskOptimizerProps) {
   const isWindows = platform === "windows";
@@ -116,10 +120,25 @@ export function DiskOptimizer({
           onClick={onRefresh}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300"
         >
-          <RefreshCw className="w-3.5 h-3.5" />
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+          />
           Analyze Disk
         </button>
       </div>
+
+      {loading && !disk && (
+        <div className="rounded-xl border border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-900/50 p-5 space-y-3 animate-pulse">
+          <div className="h-4 w-56 rounded bg-slate-200 dark:bg-zinc-800" />
+          <div className="h-3 w-full rounded-full bg-slate-200 dark:bg-zinc-800" />
+          <div className="grid grid-cols-4 gap-3 pt-1">
+            <div className="h-12 rounded-lg bg-slate-100 dark:bg-zinc-800/70" />
+            <div className="h-12 rounded-lg bg-slate-100 dark:bg-zinc-800/70" />
+            <div className="h-12 rounded-lg bg-slate-100 dark:bg-zinc-800/70" />
+            <div className="h-12 rounded-lg bg-slate-100 dark:bg-zinc-800/70" />
+          </div>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 px-3 py-2 text-xs">

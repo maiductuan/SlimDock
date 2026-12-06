@@ -78,9 +78,10 @@ pub fn build_linux_daemon_json(
     serde_json::to_string_pretty(&root).map_err(|e| format!("Failed to serialize daemon.json: {e}"))
 }
 
-pub fn build_xdg_autostart_desktop(exe_path: &str) -> String {
+pub fn build_xdg_autostart_desktop(exe_path: &str, minimized: bool) -> String {
+    let flag = if minimized { " --minimized" } else { "" };
     format!(
-        "[Desktop Entry]\nType=Application\nName=SlimDock\nComment=Ultra-lightweight Docker desktop client\nExec=\"{exe_path}\" --minimized\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        "[Desktop Entry]\nType=Application\nName=SlimDock\nComment=Ultra-lightweight Docker desktop client\nExec=\"{exe_path}\"{flag}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
     )
 }
 
@@ -378,8 +379,12 @@ mod tests {
 
     #[test]
     fn generates_xdg_autostart_desktop_entry() {
-        let desktop = build_xdg_autostart_desktop("/usr/bin/slimdock");
-        assert!(desktop.contains("Exec=\"/usr/bin/slimdock\" --minimized"));
-        assert!(desktop.contains("X-GNOME-Autostart-enabled=true"));
+        let desktop_min = build_xdg_autostart_desktop("/usr/bin/slimdock", true);
+        assert!(desktop_min.contains("Exec=\"/usr/bin/slimdock\" --minimized"));
+        assert!(desktop_min.contains("X-GNOME-Autostart-enabled=true"));
+
+        let desktop_norm = build_xdg_autostart_desktop("/usr/bin/slimdock", false);
+        assert!(desktop_norm.contains("Exec=\"/usr/bin/slimdock\"\n"));
+        assert!(!desktop_norm.contains("--minimized"));
     }
 }

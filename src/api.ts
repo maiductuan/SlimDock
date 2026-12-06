@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig,
   CliInstallResult,
+  ContainerStats,
   ContainerSummary,
   CreateNetworkRequest,
   DiskOverview,
@@ -45,6 +46,10 @@ export const api = {
     invoke<string>("exec_container_command", { id, command }),
   inspectContainer: (id: string) =>
     invoke<string>("inspect_container", { id }),
+  getContainerStats: (id: string) =>
+    invoke<ContainerStats>("get_container_stats", { id }),
+  listRunningContainerStats: () =>
+    invoke<Record<string, ContainerStats>>("list_running_container_stats"),
   listImages: () => invoke<ImageSummary[]>("list_images"),
   getImageDetails: (id: string) =>
     invoke<ImageDetails>("get_image_details", { id }),
@@ -122,8 +127,8 @@ export const api = {
   installDockerCli: (force = false) =>
     invoke<CliInstallResult>("install_docker_cli", { force }),
   getLaunchAtStartup: () => invoke<boolean>("get_launch_at_startup"),
-  setLaunchAtStartup: (enable: boolean) =>
-    invoke<void>("set_launch_at_startup", { enable }),
+  setLaunchAtStartup: (enable: boolean, minimized = true) =>
+    invoke<void>("set_launch_at_startup", { enable, minimized }),
 };
 
 export function formatBytes(bytes: number | null | undefined): string {
