@@ -1,0 +1,357 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { X } from "lucide-react";
+import { api } from "./api";
+import { Sidebar } from "./components/Sidebar";
+import { SetupWizard } from "./components/SetupWizard";
+import { Dashboard } from "./pages/Dashboard";
+import { Containers } from "./pages/Containers";
+import { Images } from "./pages/Images";
+import { Volumes } from "./pages/Volumes";
+import { DiskOptimizer } from "./pages/DiskOptimizer";
+import { Settings } from "./pages/Settings";
+import type {
+  AppConfig,
+  ContainerSummary,
+  DiskOverview,
+  EnvironmentStatus,
+  ImageSummary,
+  NavTab,
+  OverviewInfo,
+  ProvisionProgress,
+  ProxyStatus,
+  PullProgressEvent,
+  ReclaimResult,
+  SetupProgress,
+  VolumeSummary,
+} from "./types";
+
+export type ThemeMode = "light" | "dark";
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    return localStorage.getItem("slimdock-theme") === "dark"
+      ? "dark"
+      : "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    localStorage.setItem("slimdock-theme", theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const activeTabRef = useRef<NavTab>("dashboard");
+  activeTabRef.current = activeTab;
+
+  const [overview, setOverview] = useState<OverviewInfo | null>(null);
+  const [containers, setContainers] = useState<ContainerSummary[]>([]);
+  const [images, setImages] = useState<ImageSummary[]>([]);
+  const [volumes, setVolumes] = useState<VolumeSummary[]>([]);
+  const [disk, setDisk] = useState<DiskOverview | null>(null);
+  const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
+  const appConfigRef = useRef<AppConfig | null>(null);
+  appConfigRef.current = appConfig;
+  const [proxyStatus, setProxyStatus] = useState<ProxyStatus | null>(null);
+  const [envStatus, setEnvStatus] = useState<EnvironmentStatus | null>(null);
+  const [showSetupWizard, setShowSetupWizard] = useState(false);
+  const [setupProgress, setSetupProgress] = useState<SetupProgress | null>(
+    null
+  );
+  const [provisionProgress, setProvisionProgress] =
+    useState<ProvisionProgress | null>(null);
+  const [pullProgress, setPullProgress] = useState<PullProgressEvent | null>(
+    null
+  );
+
+  const [busyEngine, setBusyEngine] = useState(false);
+  const [trimBusy, setTrimBusy] = useState(false);
+  const [lastTrim, setLastTrim] = useState<ReclaimResult | null>(null);
+  const [bannerErr, setBannerErr] = useState<string | null>(null);
+
+  const refreshInFlightRef = useRef(false);
+  const autoWizardPromptedRef = useRef(false);
+
+  const refreshEnv = useCallback(async () => {
+    try {
+      const env = await api.checkEnvironment();
+      setEnvStatus(env);
+      return env;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const refreshTabData = useCallback(async (tab: NavTab, includeDisk = true) => {
+    try {
+      if (tab === "dashboard") {
+        if (includeDisk) {
+          setDisk(await api.getDiskOverview());
+        }
+      } else if (tab === "containers") {
+        setContainers(await api.listContainers());
+      } else if (tab === "images") {
+        setImages(await api.listImages());
+      } else if (tab === "volumes") {
+        setVolumes(await api.listVolumes());
+      } else if (tab === "disk") {
+        if (includeDisk) {
+          setDisk(await api.getDiskOverview());
+        }
+      }
+    } catch (e) {
+      setBannerErr(String(e));
+    }
+  }, []);
+
+  const refreshAll = useCallback(
+    async (includeDisk = true, forceConfig = false) => {
+      if (refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      try {
+        const [ov, pxy, cfg] = await Promise.all([
+          api.getOverview(),
+          api.getProxyStatus(),
+          forceConfig || !appConfigRef.current
+            ? api.getAppConfig()
+            : Promise.resolve(appConfigRef.current),
+        ]);
+        setOverview(ov);
+        setProxyStatus(pxy);
+        if (cfg) {
+          setAppConfig(cfg);
+        }
+
+        if (ov.engine_state.state === "Running") {
+          await refreshTabData(activeTabRef.current, includeDisk);
+        }
+        setBannerErr(null);
+      } catch (e) {
+        setBannerErr(String(e));
+      } finally {
+        refreshInFlightRef.current = false;
+      }
+    },
+    [refreshTabData]
+  );
+
+  // Initial environment readiness check (prompts SetupWizard on clean machines)
+  useEffect(() => {
+    refreshEnv().then((env) => {
+      if (
+        env &&
+        env.recommended_action !== "Ready" &&
+        !autoWizardPromptedRef.current
+      ) {
+        autoWizardPromptedRef.current = true;
+        setShowSetupWizard(true);
+      }
+    });
+  }, [refreshEnv]);
+
+  // Initial load + load data whenever user switches tabs
+  useEffect(() => {
+    refreshAll(true);
+  }, [activeTab, refreshAll]);
+
+  // Visibility-aware adaptive poll: 5s when Running, 15s when Sleeping/Stopped, paused when hidden in tray
+  const engineStateTag = overview?.engine_state.state;
+  useEffect(() => {
+    const intervalMs = engineStateTag === "Running" ? 5000 : 15000;
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        refreshAll(false);
+      }
+    }, intervalMs);
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        refreshAll(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [engineStateTag, refreshAll]);
+
+  useEffect(() => {
+    const unlistenSetup = listen<SetupProgress>("setup-progress", (ev) => {
+      setSetupProgress(ev.payload);
+    });
+    const unlistenProv = listen<ProvisionProgress>(
+      "provision-progress",
+      (ev) => {
+        setProvisionProgress(ev.payload);
+      }
+    );
+    const unlistenPull = listen<PullProgressEvent>("pull-progress", (ev) => {
+      setPullProgress(ev.payload);
+    });
+    return () => {
+      unlistenSetup.then((fn) => fn());
+      unlistenProv.then((fn) => fn());
+      unlistenPull.then((fn) => fn());
+    };
+  }, []);
+
+  async function handleStartEngine() {
+    if (overview?.engine_state.state === "NotInstalled") {
+      await refreshEnv();
+      setShowSetupWizard(true);
+      return;
+    }
+    setBusyEngine(true);
+    setBannerErr(null);
+    try {
+      await api.startEngine();
+      await refreshAll(true);
+    } catch (e) {
+      setBannerErr(String(e));
+    } finally {
+      setBusyEngine(false);
+    }
+  }
+
+  async function handleSleepEngine() {
+    setBusyEngine(true);
+    setBannerErr(null);
+    try {
+      await api.sleepEngine();
+      await refreshAll(false);
+    } catch (e) {
+      setBannerErr(String(e));
+    } finally {
+      setBusyEngine(false);
+    }
+  }
+
+  async function handleQuickTrim() {
+    setTrimBusy(true);
+    setBannerErr(null);
+    try {
+      const res = await api.runFstrim();
+      setLastTrim(res);
+      await refreshAll(true);
+    } catch (e) {
+      setBannerErr(String(e));
+    } finally {
+      setTrimBusy(false);
+    }
+  }
+
+  return (
+    <div className="h-screen w-screen flex bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100 overflow-hidden">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        overview={overview}
+        busyEngine={busyEngine}
+        onStartEngine={handleStartEngine}
+        onSleepEngine={handleSleepEngine}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+
+      <main className="flex-1 overflow-y-auto p-6">
+        {bannerErr && (
+          <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 px-4 py-2.5 text-xs flex items-center justify-between gap-2">
+            <span className="break-all">{bannerErr}</span>
+            <button
+              onClick={() => setBannerErr(null)}
+              className="p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-500/20 shrink-0"
+              title="Dismiss"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {activeTab === "dashboard" && (
+          <Dashboard
+            overview={overview}
+            disk={disk}
+            proxyStatus={proxyStatus}
+            envStatus={envStatus}
+            busyEngine={busyEngine}
+            trimBusy={trimBusy}
+            lastTrim={lastTrim}
+            onRefresh={() => refreshAll(true)}
+            onStartEngine={handleStartEngine}
+            onSleepEngine={handleSleepEngine}
+            onQuickTrim={handleQuickTrim}
+            onOpenSetup={() => {
+              refreshEnv();
+              setShowSetupWizard(true);
+            }}
+            onNavigate={setActiveTab}
+          />
+        )}
+
+        {activeTab === "containers" && (
+          <Containers
+            containers={containers}
+            onRefresh={() => refreshAll(false)}
+          />
+        )}
+
+        {activeTab === "images" && (
+          <Images
+            images={images}
+            pullProgress={pullProgress}
+            onRefresh={() => refreshAll(false)}
+          />
+        )}
+
+        {activeTab === "volumes" && (
+          <Volumes
+            volumes={volumes}
+            onRefresh={() => refreshAll(false)}
+          />
+        )}
+
+        {activeTab === "disk" && (
+          <DiskOptimizer
+            disk={disk}
+            appConfig={appConfig}
+            onRefresh={() => refreshAll(true)}
+          />
+        )}
+
+        {activeTab === "settings" && (
+          <Settings
+            appConfig={appConfig}
+            proxyStatus={proxyStatus}
+            envStatus={envStatus}
+            provisionProgress={provisionProgress}
+            onEngineChanged={() => {
+              refreshEnv();
+              refreshAll(true, true);
+            }}
+            onOpenSetup={() => {
+              refreshEnv();
+              setShowSetupWizard(true);
+            }}
+          />
+        )}
+      </main>
+
+      {showSetupWizard && envStatus && (
+        <SetupWizard
+          envStatus={envStatus}
+          setupProgress={setupProgress}
+          provisionProgress={provisionProgress}
+          onRefreshEnv={refreshEnv}
+          onCompleted={() => refreshAll(true, true)}
+          onClose={() => setShowSetupWizard(false)}
+        />
+      )}
+    </div>
+  );
+}

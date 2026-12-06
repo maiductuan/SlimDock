@@ -1,0 +1,630 @@
+import { useEffect, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Cpu,
+  DownloadCloud,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import { api, formatBytes } from "../api";
+import type {
+  AppConfig,
+  EnvironmentStatus,
+  ProvisionProgress,
+  ProxyStatus,
+  WslConfigSettings,
+  WslDistroInfo,
+} from "../types";
+
+interface SettingsProps {
+  appConfig: AppConfig | null;
+  proxyStatus: ProxyStatus | null;
+  envStatus: EnvironmentStatus | null;
+  provisionProgress: ProvisionProgress | null;
+  onEngineChanged: () => void;
+  onOpenSetup: () => void;
+}
+
+export function Settings({
+  appConfig,
+  proxyStatus,
+  envStatus,
+  provisionProgress,
+  onEngineChanged,
+  onOpenSetup,
+}: SettingsProps) {
+  const [distros, setDistros] = useState<WslDistroInfo[]>([]);
+  const [wslCfg, setWslCfg] = useState<WslConfigSettings | null>(null);
+  const [wslCfgPath, setWslCfgPath] = useState("");
+  const [localAppCfg, setLocalAppCfg] = useState<AppConfig | null>(appConfig);
+  const [launchAtStartup, setLaunchAtStartup] = useState(false);
+
+  const [provisioning, setProvisioning] = useState(false);
+  const [cliBusy, setCliBusy] = useState(false);
+  const [pipeBusy, setPipeBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalAppCfg(appConfig);
+  }, [appConfig]);
+
+  async function loadAll() {
+    try {
+      const [dList, [wCfg, wPath], startup] = await Promise.all([
+        api.listWslDistros(),
+        api.getWslConfig(),
+        api.getLaunchAtStartup(),
+      ]);
+      setDistros(dList);
+      setWslCfg(wCfg);
+      setWslCfgPath(wPath);
+      setLaunchAtStartup(startup);
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const hasAlpineVm = distros.some(
+    (d) => d.name.toLowerCase() === "slimdock"
+  );
+
+  async function handleProvision(forceReinstall = false) {
+    setProvisioning(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await api.provisionAlpineVm(forceReinstall);
+      setStatusMsg(
+        "slimdock Alpine Micro-VM provisioned and running with Sparse VHD!"
+      );
+      await loadAll();
+      onEngineChanged();
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
+  async function handleSelectDistro(name: string) {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const mode =
+        name === "slimdock"
+          ? { type: "ManagedAlpine" as const }
+          : { type: "WslDistro" as const, name };
+      await api.switchEngine(mode);
+      setStatusMsg(`Switched active engine to '${name}'`);
+      onEngineChanged();
+    } catch (e) {
+      setErrorMsg(String(e));
+    }
+  }
+
+  async function handleSaveSettings() {
+    if (!localAppCfg || !wslCfg) return;
+    setSaving(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await Promise.all([
+        api.saveAppConfig(localAppCfg),
+        api.saveWslConfig(wslCfg),
+        api.setLaunchAtStartup(launchAtStartup),
+      ]);
+      setStatusMsg(
+        "Settings saved. Note: .wslconfig changes take full effect after `wsl --shutdown`."
+      );
+      onEngineChanged();
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleInstallOrUpdateCli() {
+    setCliBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await api.installDockerCli(true);
+      const warnText =
+        res.warnings.length > 0 ? ` (${res.warnings.join("; ")})` : "";
+      setStatusMsg(
+        `Docker CLI installed at ${res.docker_exe_path}. Compose: ${
+          res.compose_installed ? "OK" : "missing"
+        }, Buildx: ${res.buildx_installed ? "OK" : "skipped"}${warnText}`
+      );
+      onEngineChanged();
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setCliBusy(false);
+    }
+  }
+
+  async function handleRetryDefaultPipe() {
+    setPipeBusy(true);
+    setErrorMsg(null);
+    try {
+      const pxy = await api.retryDefaultPipe();
+      setStatusMsg(
+        pxy.default_pipe_listening
+          ? "Default docker_engine Named Pipe is now LISTENING!"
+          : pxy.default_pipe_note ?? "Default docker_engine pipe still unavailable."
+      );
+      onEngineChanged();
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setPipeBusy(false);
+    }
+  }
+
+  function copySnippet(text: string) {
+    navigator.clipboard.writeText(text);
+    setCopiedCmd(text);
+    setTimeout(() => setCopiedCmd(null), 1500);
+  }
+
+  const psSnippet = `$env:DOCKER_HOST="npipe:////./pipe/slimdock_engine"`;
+  const cmdSnippet = `set DOCKER_HOST=npipe:////./pipe/slimdock_engine`;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-100">
+          Engine & WSL2 Micro-VM Settings
+        </h1>
+        <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+          Provision the ultra-light Alpine Micro-VM, switch distros, or cap
+          WSL2 RAM & CPU
+        </p>
+      </div>
+
+      {statusMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 px-3 py-2 text-xs">
+          {statusMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 px-3 py-2 text-xs">
+          {errorMsg}
+        </div>
+      )}
+
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Wrench className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                Environment & Windows CLI Readiness
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                Auto-bootstrap WSL2, `.wslconfig`, Alpine Micro-VM, and
+                standalone `docker.exe` + `compose` + `buildx`.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              disabled={cliBusy}
+              onClick={handleInstallOrUpdateCli}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-50"
+            >
+              <DownloadCloud className="w-3.5 h-3.5" />
+              {cliBusy ? "Installing CLI..." : "Install / Update Docker CLI"}
+            </button>
+            <button
+              onClick={onOpenSetup}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Auto-Setup / Repair Wizard
+            </button>
+          </div>
+        </div>
+
+        {envStatus && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-mono">
+            {[
+              { label: "WSL2", ok: envStatus.wsl2_ready },
+              { label: ".wslconfig", ok: envStatus.wslconfig_optimized },
+              {
+                label: "Engine VM",
+                ok:
+                  envStatus.has_managed_vm ||
+                  envStatus.existing_docker_distros.length > 0,
+              },
+              { label: "docker.exe", ok: envStatus.docker_cli_installed },
+              { label: "compose", ok: envStatus.docker_compose_installed },
+              {
+                label: "User PATH",
+                ok:
+                  envStatus.slimdock_bin_in_path ||
+                  (envStatus.docker_cli_installed &&
+                    !(envStatus.docker_cli_path ?? "")
+                      .toLowerCase()
+                      .includes("slimdock")),
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className={`rounded-lg border px-2.5 py-1.5 flex items-center justify-between ${
+                  item.ok
+                    ? "border-emerald-200 bg-emerald-50/60 text-emerald-800 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
+                    : "border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.ok ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <span>MISSING</span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              Dedicated `slimdock` Alpine Micro-VM
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+              Alpine Linux (~45 MB) + pure `dockerd` + `containerd-snapshotter` +
+              Sparse VHD + Auto-Sleep (0% CPU).
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {hasAlpineVm ? (
+              <>
+                <button
+                  disabled={provisioning}
+                  onClick={() => handleSelectDistro("slimdock")}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 dark:border-emerald-500/30 dark:text-emerald-300"
+                >
+                  Use slimdock VM
+                </button>
+                <button
+                  disabled={provisioning}
+                  onClick={() => handleProvision(true)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300"
+                >
+                  Reinstall VM
+                </button>
+              </>
+            ) : (
+              <button
+                disabled={provisioning}
+                onClick={() => handleProvision(false)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 disabled:opacity-50"
+              >
+                <DownloadCloud className="w-4 h-4" />
+                {provisioning
+                  ? "Provisioning Alpine Micro-VM..."
+                  : "1-Click Install Alpine Micro-VM"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {provisioning && provisionProgress && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs font-mono text-sky-700 dark:text-cyan-300">
+              <span>
+                Step {provisionProgress.step}/{provisionProgress.total}:{" "}
+                {provisionProgress.message}
+              </span>
+              <span>{provisionProgress.percent}%</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-zinc-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${provisionProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="pt-2 border-t border-slate-200 dark:border-zinc-800/80">
+          <div className="text-xs font-medium text-slate-700 dark:text-zinc-300 mb-2">
+            Detected WSL2 Distributions
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {distros.map((d) => {
+              const isSelected =
+                (localAppCfg?.engine_mode.type === "ManagedAlpine" &&
+                  d.name.toLowerCase() === "slimdock") ||
+                (localAppCfg?.engine_mode.type === "WslDistro" &&
+                  localAppCfg.engine_mode.name === d.name);
+
+              return (
+                <div
+                  key={d.name}
+                  className={`rounded-lg border p-3 flex items-center justify-between gap-2 ${
+                    isSelected
+                      ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-500/40 dark:bg-emerald-500/5"
+                      : "border-slate-200 bg-slate-50 dark:border-zinc-800 dark:bg-zinc-950/60"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-900 dark:text-zinc-100">
+                      <span>{d.name}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 dark:bg-zinc-800 dark:text-zinc-400">
+                        WSL{d.wsl_version} · {d.state}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-500 mt-1">
+                      VHDX:{" "}
+                      {d.vhdx_size_bytes
+                        ? formatBytes(d.vhdx_size_bytes)
+                        : "—"}
+                      {d.is_sparse !== null
+                        ? ` · ${d.is_sparse ? "Sparse" : "Non-Sparse"}`
+                        : ""}
+                    </div>
+                  </div>
+                  <button
+                    disabled={!d.has_docker || isSelected}
+                    onClick={() => handleSelectDistro(d.name)}
+                    className={`px-2.5 py-1 rounded text-xs font-medium shrink-0 ${
+                      isSelected
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                        : d.has_docker
+                        ? "bg-slate-200 hover:bg-slate-300 text-slate-800 dark:bg-zinc-800 dark:hover:bg-zinc-700 dark:text-zinc-200"
+                        : "bg-slate-100 text-slate-400 dark:bg-zinc-900 dark:text-zinc-600 cursor-not-allowed"
+                    }`}
+                  >
+                    {isSelected
+                      ? "Active"
+                      : d.has_docker
+                      ? "Attach"
+                      : "No Docker"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <Cpu className="w-4 h-4 text-sky-600 dark:text-cyan-400" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              Global WSL2 Resource Caps (`.wslconfig`)
+            </h2>
+          </div>
+          <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-500 truncate">
+            {wslCfgPath}
+          </div>
+
+          {wslCfg && localAppCfg && (
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 block">
+                  <span className="text-slate-600 dark:text-zinc-400">
+                    Max RAM (`memory`)
+                  </span>
+                  <input
+                    value={wslCfg.memory}
+                    onChange={(e) =>
+                      setWslCfg({ ...wslCfg, memory: e.target.value })
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-slate-900 dark:bg-zinc-950 dark:border-zinc-800 dark:text-zinc-200"
+                  />
+                </label>
+                <label className="space-y-1 block">
+                  <span className="text-slate-600 dark:text-zinc-400">
+                    CPU Cores (`processors`)
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="Auto"
+                    value={wslCfg.processors ?? ""}
+                    onChange={(e) =>
+                      setWslCfg({
+                        ...wslCfg,
+                        processors: e.target.value
+                          ? Number(e.target.value)
+                          : null,
+                      })
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-slate-900 dark:bg-zinc-950 dark:border-zinc-800 dark:text-zinc-200"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 block">
+                  <span className="text-slate-600 dark:text-zinc-400">
+                    Swap (`swap`)
+                  </span>
+                  <input
+                    value={wslCfg.swap}
+                    onChange={(e) =>
+                      setWslCfg({ ...wslCfg, swap: e.target.value })
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-slate-900 dark:bg-zinc-950 dark:border-zinc-800 dark:text-zinc-200"
+                  />
+                </label>
+                <label className="space-y-1 block">
+                  <span className="text-slate-600 dark:text-zinc-400">
+                    Auto-Sleep (minutes, 0=off)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={localAppCfg.auto_sleep_minutes}
+                    onChange={(e) =>
+                      setLocalAppCfg({
+                        ...localAppCfg,
+                        auto_sleep_minutes: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-slate-900 dark:bg-zinc-950 dark:border-zinc-800 dark:text-zinc-200"
+                  />
+                </label>
+              </div>
+
+              <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={wslCfg.sparse_vhd}
+                  onChange={(e) =>
+                    setWslCfg({ ...wslCfg, sparse_vhd: e.target.checked })
+                  }
+                  className="accent-emerald-600 dark:accent-emerald-500"
+                />
+                Enable `sparseVhd=true` in `[experimental]`
+              </label>
+
+              <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={localAppCfg.minimize_to_tray}
+                  onChange={(e) =>
+                    setLocalAppCfg({
+                      ...localAppCfg,
+                      minimize_to_tray: e.target.checked,
+                    })
+                  }
+                  className="accent-emerald-600 dark:accent-emerald-500"
+                />
+                Minimize window to System Tray on close
+              </label>
+
+              <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={localAppCfg.bind_default_docker_pipe}
+                  onChange={(e) =>
+                    setLocalAppCfg({
+                      ...localAppCfg,
+                      bind_default_docker_pipe: e.target.checked,
+                    })
+                  }
+                  className="accent-emerald-600 dark:accent-emerald-500"
+                />
+                Bind default `\\.\pipe\docker_engine` Named Pipe
+              </label>
+
+              <label className="flex items-center gap-2 text-slate-700 dark:text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={launchAtStartup}
+                  onChange={(e) => setLaunchAtStartup(e.target.checked)}
+                  className="accent-emerald-600 dark:accent-emerald-500"
+                />
+                Launch SlimDock minimized at Windows startup
+              </label>
+
+              <button
+                disabled={saving}
+                onClick={handleSaveSettings}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving ? "Saving..." : "Save Configuration"}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Terminal className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              CLI & Named Pipe Integration
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-zinc-400">
+            Point Windows Docker CLI (`docker.exe`) or Testcontainers to SlimDock
+            with zero Docker Desktop installed:
+          </p>
+
+          <div className="space-y-2 text-xs font-mono">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950 dark:border-zinc-800 p-2.5 flex items-center justify-between gap-2">
+              <span className="text-slate-700 dark:text-zinc-300 truncate">
+                {psSnippet}
+              </span>
+              <button
+                onClick={() => copySnippet(psSnippet)}
+                className="p-1 rounded hover:bg-slate-200 text-slate-500 dark:hover:bg-zinc-800 dark:text-zinc-400 shrink-0"
+                title="Copy PowerShell command"
+              >
+                {copiedCmd === psSnippet ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            <div className="rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950 dark:border-zinc-800 p-2.5 flex items-center justify-between gap-2">
+              <span className="text-slate-700 dark:text-zinc-300 truncate">
+                {cmdSnippet}
+              </span>
+              <button
+                onClick={() => copySnippet(cmdSnippet)}
+                className="p-1 rounded hover:bg-slate-200 text-slate-500 dark:hover:bg-zinc-800 dark:text-zinc-400 shrink-0"
+                title="Copy CMD command"
+              >
+                {copiedCmd === cmdSnippet ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {proxyStatus && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-zinc-500 pt-1">
+              <span>
+                Active proxy clients:{" "}
+                <span className="font-mono text-slate-700 dark:text-zinc-300">
+                  {proxyStatus.active_connections}
+                </span>
+              </span>
+              {!proxyStatus.default_pipe_listening &&
+                localAppCfg?.bind_default_docker_pipe && (
+                  <button
+                    disabled={pipeBusy}
+                    onClick={handleRetryDefaultPipe}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300 disabled:opacity-40"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${pipeBusy ? "animate-spin" : ""}`}
+                    />
+                    Retry `docker_engine` Pipe
+                  </button>
+                )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

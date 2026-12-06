@@ -1,0 +1,1311 @@
+use crate::engine::bootstrap::{self, CliInstallResult, EnvironmentStatus, WslInstallOutcome};
+use crate::engine::config::{
+    load_wsl_config, save_app_config, save_wsl_config, wslconfig_path,
+};
+use crate::engine::{
+    AppConfig, DiskOverview, EngineMode, EngineState, ReclaimResult, RuntimeBackend,
+    WslConfigSettings, WslDistroInfo,
+};
+use crate::proxy::{
+    AppState, ProxyStatus, DEFAULT_DOCKER_PIPE_NAME, PRIMARY_PIPE_NAME,
+};
+use bollard::container::{
+    InspectContainerOptions, ListContainersOptions, LogsOptions, PruneContainersOptions,
+    RemoveContainerOptions, RestartContainerOptions, StartContainerOptions, StopContainerOptions,
+};
+use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
+use bollard::image::{
+    CreateImageOptions, ListImagesOptions, PruneImagesOptions, RemoveImageOptions,
+};
+use bollard::volume::{ListVolumesOptions, PruneVolumesOptions, RemoveVolumeOptions};
+use bollard::Docker;
+use futures_util::future::try_join_all;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, State};
+
+#[cfg(target_os = "windows")]
+use crate::engine::wsl::{
+    get_vhdx_info, list_wsl_distros_sync, provision_alpine_vm as wsl_provision_alpine,
+    run_fstrim_on_distro, set_distro_sparse, WslBackend,
+};
+
+pub fn connect_docker() -> Result<Docker, String> {
+    #[cfg(target_os = "windows")]
+    {
+        Docker::connect_with_named_pipe(PRIMARY_PIPE_NAME, 120, bollard::API_DEFAULT_VERSION)
+            .map_err(|e| format!("Failed to connect Docker named pipe: {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Docker::connect_with_socket_defaults()
+            .map_err(|e| format!("Failed to connect Docker socket: {e}"))
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OverviewInfo {
+    pub engine_state: EngineState,
+    pub engine_mode: EngineMode,
+    pub active_distro: String,
+    pub docker_version: Option<String>,
+    pub api_version: Option<String>,
+    pub storage_driver: Option<String>,
+    pub total_containers: usize,
+    pub running_containers: usize,
+    pub images_count: usize,
+    pub volumes_count: usize,
+    pub mem_total_bytes: Option<i64>,
+    pub ncpu: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortMapping {
+    pub ip: Option<String>,
+    pub private_port: u16,
+    pub public_port: Option<u16>,
+    pub protocol: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContainerSummaryDto {
+    pub id: String,
+    pub short_id: String,
+    pub name: String,
+    pub image: String,
+    pub state: String,
+    pub status: String,
+    pub created: i64,
+    pub compose_project: Option<String>,
+    pub ports: Vec<PortMapping>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageSummaryDto {
+    pub id: String,
+    pub short_id: String,
+    pub repo_tags: Vec<String>,
+    pub size: i64,
+    pub created: i64,
+    pub containers: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VolumeSummaryDto {
+    pub name: String,
+    pub driver: String,
+    pub mountpoint: String,
+    pub created_at: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub ref_count: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PruneRequest {
+    pub containers: bool,
+    pub images: bool,
+    pub all_unused_images: bool,
+    pub volumes: bool,
+    pub build_cache: bool,
+    pub run_fstrim_after: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PruneReport {
+    pub containers_deleted: usize,
+    pub images_deleted: usize,
+    pub volumes_deleted: usize,
+    pub docker_reclaimed_bytes: u64,
+    pub fstrim_result: Option<ReclaimResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PullProgressEvent {
+    pub image: String,
+    pub status: String,
+    pub detail: Option<String>,
+}
+
+#[tauri::command]
+pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInfo, String> {
+    let cfg = state.config.read().await.clone();
+    let active_distro = state.active_distro().await;
+
+    let cached_running = matches!(*state.engine_state.read().await, EngineState::Running);
+    if cached_running {
+        if let Ok(docker) = state.docker().await {
+            let cached_ver = state.cached_docker_version.read().await.clone();
+            if let Some((docker_version, api_version)) = cached_ver {
+                let (info_res, vol_res) = tokio::join!(
+                    docker.info(),
+                    docker.list_volumes(None::<ListVolumesOptions<String>>)
+                );
+                if let Ok(info) = info_res {
+                    let volumes_count = vol_res
+                        .ok()
+                        .and_then(|v| v.volumes)
+                        .map(|v| v.len())
+                        .unwrap_or(0);
+                    return Ok(OverviewInfo {
+                        engine_state: EngineState::Running,
+                        engine_mode: cfg.engine_mode,
+                        active_distro,
+                        docker_version,
+                        api_version,
+                        storage_driver: info.driver.clone(),
+                        total_containers: info.containers.unwrap_or(0).max(0) as usize,
+                        running_containers: info.containers_running.unwrap_or(0).max(0) as usize,
+                        images_count: info.images.unwrap_or(0).max(0) as usize,
+                        volumes_count,
+                        mem_total_bytes: info.mem_total,
+                        ncpu: info.ncpu,
+                    });
+                }
+            } else {
+                let (ver_res, info_res, vol_res) = tokio::join!(
+                    docker.version(),
+                    docker.info(),
+                    docker.list_volumes(None::<ListVolumesOptions<String>>)
+                );
+                if let Ok(info) = info_res {
+                    let version = ver_res.ok();
+                    let docker_version = version.as_ref().and_then(|v| v.version.clone());
+                    let api_version = version.as_ref().and_then(|v| v.api_version.clone());
+                    *state.cached_docker_version.write().await =
+                        Some((docker_version.clone(), api_version.clone()));
+                    let volumes_count = vol_res
+                        .ok()
+                        .and_then(|v| v.volumes)
+                        .map(|v| v.len())
+                        .unwrap_or(0);
+                    return Ok(OverviewInfo {
+                        engine_state: EngineState::Running,
+                        engine_mode: cfg.engine_mode,
+                        active_distro,
+                        docker_version,
+                        api_version,
+                        storage_driver: info.driver.clone(),
+                        total_containers: info.containers.unwrap_or(0).max(0) as usize,
+                        running_containers: info.containers_running.unwrap_or(0).max(0) as usize,
+                        images_count: info.images.unwrap_or(0).max(0) as usize,
+                        volumes_count,
+                        mem_total_bytes: info.mem_total,
+                        ncpu: info.ncpu,
+                    });
+                }
+            }
+            // Cached client failed to reach daemon — clear stale client & version cache
+            state.reset_docker_client().await;
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    let engine_state = WslBackend.status(&cfg).await?;
+    #[cfg(not(target_os = "windows"))]
+    let engine_state = EngineState::Stopped;
+
+    *state.engine_state.write().await = engine_state.clone();
+
+    if !matches!(engine_state, EngineState::Running) {
+        return Ok(OverviewInfo {
+            engine_state,
+            engine_mode: cfg.engine_mode,
+            active_distro,
+            docker_version: None,
+            api_version: None,
+            storage_driver: None,
+            total_containers: 0,
+            running_containers: 0,
+            images_count: 0,
+            volumes_count: 0,
+            mem_total_bytes: None,
+            ncpu: None,
+        });
+    }
+
+    let docker = state.docker().await?;
+    let (ver_res, info_res, vol_res) = tokio::join!(
+        docker.version(),
+        docker.info(),
+        docker.list_volumes(None::<ListVolumesOptions<String>>)
+    );
+    let version = ver_res.ok();
+    let info = info_res.ok();
+    let docker_version = version.as_ref().and_then(|v| v.version.clone());
+    let api_version = version.as_ref().and_then(|v| v.api_version.clone());
+    if docker_version.is_some() || api_version.is_some() {
+        *state.cached_docker_version.write().await =
+            Some((docker_version.clone(), api_version.clone()));
+    }
+    let volumes_count = vol_res
+        .ok()
+        .and_then(|v| v.volumes)
+        .map(|v| v.len())
+        .unwrap_or(0);
+
+    Ok(OverviewInfo {
+        engine_state,
+        engine_mode: cfg.engine_mode,
+        active_distro,
+        docker_version,
+        api_version,
+        storage_driver: info.as_ref().and_then(|i| i.driver.clone()),
+        total_containers: info
+            .as_ref()
+            .and_then(|i| i.containers)
+            .unwrap_or(0)
+            .max(0) as usize,
+        running_containers: info
+            .as_ref()
+            .and_then(|i| i.containers_running)
+            .unwrap_or(0)
+            .max(0) as usize,
+        images_count: info
+            .as_ref()
+            .and_then(|i| i.images)
+            .unwrap_or(0)
+            .max(0) as usize,
+        volumes_count,
+        mem_total_bytes: info.as_ref().and_then(|i| i.mem_total),
+        ncpu: info.as_ref().and_then(|i| i.ncpu),
+    })
+}
+
+#[tauri::command]
+pub async fn list_containers(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<ContainerSummaryDto>, String> {
+    let docker = state.docker().await?;
+    let list = docker
+        .list_containers(Some(ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+        .await
+        .map_err(|e| format!("Failed to list containers: {e}"))?;
+
+    Ok(list
+        .into_iter()
+        .map(|c| {
+            let id = c.id.unwrap_or_default();
+            let short_id: String = id.chars().take(12).collect();
+            let name = c
+                .names
+                .unwrap_or_default()
+                .first()
+                .map(|n| n.trim_start_matches('/').to_string())
+                .unwrap_or_else(|| short_id.clone());
+            let compose_project = c
+                .labels
+                .as_ref()
+                .and_then(|l| l.get("com.docker.compose.project").cloned());
+            let ports = c
+                .ports
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| PortMapping {
+                    ip: p.ip,
+                    private_port: p.private_port,
+                    public_port: p.public_port,
+                    protocol: p
+                        .typ
+                        .map(|t| format!("{t:?}").to_lowercase())
+                        .unwrap_or_else(|| "tcp".to_string()),
+                })
+                .collect();
+
+            ContainerSummaryDto {
+                id,
+                short_id,
+                name,
+                image: c.image.unwrap_or_default(),
+                state: c.state.unwrap_or_else(|| "unknown".to_string()),
+                status: c.status.unwrap_or_default(),
+                created: c.created.unwrap_or(0),
+                compose_project,
+                ports,
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn container_action(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    action: String,
+) -> Result<(), String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    match action.as_str() {
+        "start" => docker
+            .start_container(&id, None::<StartContainerOptions<String>>)
+            .await
+            .map_err(|e| format!("Start failed: {e}")),
+        "stop" => docker
+            .stop_container(&id, Some(StopContainerOptions { t: 10 }))
+            .await
+            .map_err(|e| format!("Stop failed: {e}")),
+        "restart" => docker
+            .restart_container(&id, Some(RestartContainerOptions { t: 10 }))
+            .await
+            .map_err(|e| format!("Restart failed: {e}")),
+        "pause" => docker
+            .pause_container(&id)
+            .await
+            .map_err(|e| format!("Pause failed: {e}")),
+        "unpause" => docker
+            .unpause_container(&id)
+            .await
+            .map_err(|e| format!("Unpause failed: {e}")),
+        "remove" => docker
+            .remove_container(
+                &id,
+                Some(RemoveContainerOptions {
+                    force: false,
+                    v: false,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .map_err(|e| format!("Remove failed: {e}")),
+        "force_remove" => docker
+            .remove_container(
+                &id,
+                Some(RemoveContainerOptions {
+                    force: true,
+                    v: false,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .map_err(|e| format!("Force remove failed: {e}")),
+        other => Err(format!("Unsupported container action: {other}")),
+    }
+}
+
+#[tauri::command]
+pub async fn compose_action(
+    state: State<'_, Arc<AppState>>,
+    project: String,
+    action: String,
+) -> Result<usize, String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    let mut filters = HashMap::new();
+    filters.insert(
+        "label".to_string(),
+        vec![format!("com.docker.compose.project={project}")],
+    );
+
+    let list = docker
+        .list_containers(Some(ListContainersOptions {
+            all: true,
+            filters,
+            ..Default::default()
+        }))
+        .await
+        .map_err(|e| format!("Failed to list compose containers: {e}"))?;
+
+    let mut futs = Vec::new();
+    for c in list {
+        let Some(id) = c.id else { continue };
+        let is_running = c.state.as_deref() == Some("running");
+        match action.as_str() {
+            "stop" if is_running => {
+                let d = docker.clone();
+                futs.push(tokio::spawn(async move {
+                    d.stop_container(&id, Some(StopContainerOptions { t: 10 }))
+                        .await
+                        .map_err(|e| format!("Stop {id} failed: {e}"))
+                }));
+            }
+            "start" if !is_running => {
+                let d = docker.clone();
+                futs.push(tokio::spawn(async move {
+                    d.start_container(&id, None::<StartContainerOptions<String>>)
+                        .await
+                        .map_err(|e| format!("Start {id} failed: {e}"))
+                }));
+            }
+            "restart" => {
+                let d = docker.clone();
+                futs.push(tokio::spawn(async move {
+                    d.restart_container(&id, Some(RestartContainerOptions { t: 10 }))
+                        .await
+                        .map_err(|e| format!("Restart {id} failed: {e}"))
+                }));
+            }
+            "stop" | "start" => {}
+            other => return Err(format!("Unsupported compose action: {other}")),
+        }
+    }
+
+    let count = futs.len();
+    let results = try_join_all(futs)
+        .await
+        .map_err(|e| format!("Compose task join error: {e}"))?;
+    for r in results {
+        r?;
+    }
+    Ok(count)
+}
+
+#[tauri::command]
+pub async fn get_container_logs(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    tail: Option<usize>,
+) -> Result<String, String> {
+    let docker = state.docker().await?;
+    let tail_str = tail.unwrap_or(200).to_string();
+    let mut stream = docker.logs(
+        &id,
+        Some(LogsOptions::<String> {
+            stdout: true,
+            stderr: true,
+            tail: tail_str,
+            timestamps: true,
+            ..Default::default()
+        }),
+    );
+
+    let mut out = String::new();
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(log) => out.push_str(&log.to_string()),
+            Err(e) => return Err(format!("Log stream error: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn exec_container_command(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    command: String,
+) -> Result<String, String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    let exec = docker
+        .create_exec(
+            &id,
+            CreateExecOptions {
+                attach_stdout: Some(true),
+                attach_stderr: Some(true),
+                cmd: Some(vec!["sh".to_string(), "-c".to_string(), command]),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| format!("Create exec failed: {e}"))?;
+
+    let started = docker
+        .start_exec(&exec.id, None::<StartExecOptions>)
+        .await
+        .map_err(|e| format!("Start exec failed: {e}"))?;
+
+    let mut output_str = String::new();
+    if let StartExecResults::Attached { mut output, .. } = started {
+        while let Some(chunk) = output.next().await {
+            match chunk {
+                Ok(msg) => output_str.push_str(&msg.to_string()),
+                Err(e) => return Err(format!("Exec stream error: {e}")),
+            }
+        }
+    }
+    Ok(output_str)
+}
+
+#[tauri::command]
+pub async fn inspect_container(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<String, String> {
+    let docker = state.docker().await?;
+    let info = docker
+        .inspect_container(&id, None::<InspectContainerOptions>)
+        .await
+        .map_err(|e| format!("Inspect failed: {e}"))?;
+    serde_json::to_string_pretty(&info).map_err(|e| format!("Serialize error: {e}"))
+}
+
+#[tauri::command]
+pub async fn list_images(state: State<'_, Arc<AppState>>) -> Result<Vec<ImageSummaryDto>, String> {
+    let docker = state.docker().await?;
+    let images = docker
+        .list_images(Some(ListImagesOptions::<String>::default()))
+        .await
+        .map_err(|e| format!("Failed to list images: {e}"))?;
+
+    Ok(images
+        .into_iter()
+        .map(|img| {
+            let short_id = img
+                .id
+                .strip_prefix("sha256:")
+                .unwrap_or(&img.id)
+                .chars()
+                .take(12)
+                .collect();
+            ImageSummaryDto {
+                id: img.id,
+                short_id,
+                repo_tags: img.repo_tags,
+                size: img.size,
+                created: img.created,
+                containers: img.containers,
+            }
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn pull_image(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    image: String,
+) -> Result<(), String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    let mut stream = docker.create_image(
+        Some(CreateImageOptions {
+            from_image: image.clone(),
+            ..Default::default()
+        }),
+        None,
+        None,
+    );
+
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(info) => {
+                let _ = app.emit(
+                    "pull-progress",
+                    PullProgressEvent {
+                        image: image.clone(),
+                        status: info.status.unwrap_or_default(),
+                        detail: info.progress,
+                    },
+                );
+            }
+            Err(e) => return Err(format!("Pull failed: {e}")),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageLayerDto {
+    pub id: String,
+    pub created: i64,
+    pub created_by: String,
+    pub size: i64,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageContainerRefDto {
+    pub id: String,
+    pub short_id: String,
+    pub name: String,
+    pub state: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageDetailsDto {
+    pub id: String,
+    pub short_id: String,
+    pub repo_tags: Vec<String>,
+    pub repo_digests: Vec<String>,
+    pub created: Option<String>,
+    pub size: i64,
+    pub architecture: Option<String>,
+    pub os: Option<String>,
+    pub docker_version: Option<String>,
+    pub author: Option<String>,
+    pub user: Option<String>,
+    pub working_dir: Option<String>,
+    pub entrypoint: Vec<String>,
+    pub cmd: Vec<String>,
+    pub env: Vec<String>,
+    pub exposed_ports: Vec<String>,
+    pub volumes: Vec<String>,
+    pub labels: Vec<(String, String)>,
+    pub layers: Vec<ImageLayerDto>,
+    pub used_by_containers: Vec<ImageContainerRefDto>,
+    pub raw_inspect_json: String,
+}
+
+#[tauri::command]
+pub async fn get_image_details(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<ImageDetailsDto, String> {
+    let docker = state.docker().await?;
+    let (inspect_res, history_res, containers_res) = tokio::join!(
+        docker.inspect_image(&id),
+        docker.image_history(&id),
+        docker.list_containers(Some(ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+    );
+
+    let inspect = inspect_res.map_err(|e| format!("Inspect image failed: {e}"))?;
+    let inspect_val =
+        serde_json::to_value(&inspect).map_err(|e| format!("Serialize error: {e}"))?;
+    let raw_inspect_json =
+        serde_json::to_string_pretty(&inspect).map_err(|e| format!("Serialize error: {e}"))?;
+
+    let full_id = inspect.id.clone().unwrap_or_else(|| id.clone());
+    let short_id = full_id
+        .strip_prefix("sha256:")
+        .unwrap_or(&full_id)
+        .chars()
+        .take(12)
+        .collect();
+
+    let created = inspect_val
+        .get("Created")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+
+    let cfg = inspect.config.as_ref();
+    let user = cfg
+        .and_then(|c| c.user.as_deref())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let working_dir = cfg
+        .and_then(|c| c.working_dir.as_deref())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let entrypoint = cfg.and_then(|c| c.entrypoint.clone()).unwrap_or_default();
+    let cmd = cfg.and_then(|c| c.cmd.clone()).unwrap_or_default();
+    let env = cfg.and_then(|c| c.env.clone()).unwrap_or_default();
+
+    let mut exposed_ports: Vec<String> = cfg
+        .and_then(|c| c.exposed_ports.as_ref())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    exposed_ports.sort();
+
+    let mut volumes: Vec<String> = cfg
+        .and_then(|c| c.volumes.as_ref())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    volumes.sort();
+
+    let mut labels: Vec<(String, String)> = cfg
+        .and_then(|c| c.labels.as_ref())
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    labels.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let layers: Vec<ImageLayerDto> = history_res
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| ImageLayerDto {
+            id: h.id,
+            created: h.created,
+            created_by: h.created_by,
+            size: h.size,
+            comment: h.comment,
+        })
+        .collect();
+
+    let used_by_containers: Vec<ImageContainerRefDto> = containers_res
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c.image_id.as_deref() == Some(full_id.as_str()))
+        .map(|c| {
+            let cid = c.id.unwrap_or_default();
+            let cshort: String = cid.chars().take(12).collect();
+            let cname = c
+                .names
+                .unwrap_or_default()
+                .first()
+                .map(|n| n.trim_start_matches('/').to_string())
+                .unwrap_or_else(|| cshort.clone());
+            ImageContainerRefDto {
+                id: cid,
+                short_id: cshort,
+                name: cname,
+                state: c.state.unwrap_or_else(|| "unknown".to_string()),
+                status: c.status.unwrap_or_default(),
+            }
+        })
+        .collect();
+
+    Ok(ImageDetailsDto {
+        id: full_id,
+        short_id,
+        repo_tags: inspect.repo_tags.unwrap_or_default(),
+        repo_digests: inspect.repo_digests.unwrap_or_default(),
+        created,
+        size: inspect.size.unwrap_or(0),
+        architecture: inspect.architecture.filter(|s| !s.is_empty()),
+        os: inspect.os.filter(|s| !s.is_empty()),
+        docker_version: inspect.docker_version.filter(|s| !s.is_empty()),
+        author: inspect.author.filter(|s| !s.is_empty()),
+        user,
+        working_dir,
+        entrypoint,
+        cmd,
+        env,
+        exposed_ports,
+        volumes,
+        labels,
+        layers,
+        used_by_containers,
+        raw_inspect_json,
+    })
+}
+
+#[tauri::command]
+pub async fn remove_image(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    force: bool,
+) -> Result<(), String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    docker
+        .remove_image(
+            &id,
+            Some(RemoveImageOptions {
+                force,
+                noprune: false,
+            }),
+            None,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("Remove image failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn list_volumes(state: State<'_, Arc<AppState>>) -> Result<Vec<VolumeSummaryDto>, String> {
+    let docker = state.docker().await?;
+    let res = docker
+        .list_volumes(None::<ListVolumesOptions<String>>)
+        .await
+        .map_err(|e| format!("Failed to list volumes: {e}"))?;
+
+    let vols = res.volumes.unwrap_or_default();
+    Ok(vols
+        .into_iter()
+        .map(|v| VolumeSummaryDto {
+            name: v.name,
+            driver: v.driver,
+            mountpoint: v.mountpoint,
+            created_at: v.created_at,
+            size_bytes: v.usage_data.as_ref().map(|u| u.size),
+            ref_count: v.usage_data.as_ref().map(|u| u.ref_count),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn remove_volume(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    force: bool,
+) -> Result<(), String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    docker
+        .remove_volume(&name, Some(RemoveVolumeOptions { force }))
+        .await
+        .map_err(|e| format!("Remove volume failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_disk_overview(state: State<'_, Arc<AppState>>) -> Result<DiskOverview, String> {
+    let distro = state.active_distro().await;
+
+    #[cfg(target_os = "windows")]
+    let (vhdx_path, vhdx_size_opt, is_sparse_opt) = tokio::task::spawn_blocking({
+        let d = distro.clone();
+        move || get_vhdx_info(&d)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?;
+
+    #[cfg(not(target_os = "windows"))]
+    let (vhdx_path, vhdx_size_opt, is_sparse_opt): (Option<String>, Option<u64>, Option<bool>) =
+        (None, None, None);
+
+    let vhdx_size_bytes = vhdx_size_opt.unwrap_or(0);
+    let is_sparse = is_sparse_opt.unwrap_or(false);
+
+    let docker = state.docker().await?;
+    let df = docker
+        .df()
+        .await
+        .map_err(|e| format!("Failed to query Docker /system/df: {e}"))?;
+
+    let df_images = df.images.unwrap_or_default();
+    let images_bytes: u64 = df_images.iter().map(|i| i.size.max(0) as u64).sum();
+    let reclaimable_images: u64 = df_images
+        .iter()
+        .filter(|i| i.containers == 0)
+        .map(|i| i.size.max(0) as u64)
+        .sum();
+
+    let containers_bytes: u64 = df
+        .containers
+        .unwrap_or_default()
+        .iter()
+        .map(|c| c.size_rw.unwrap_or(0).max(0) as u64)
+        .sum();
+
+    let df_volumes = df.volumes.unwrap_or_default();
+    let volumes_bytes: u64 = df_volumes
+        .iter()
+        .map(|v| {
+            v.usage_data
+                .as_ref()
+                .map(|u| u.size.max(0) as u64)
+                .unwrap_or(0)
+        })
+        .sum();
+    let reclaimable_volumes: u64 = df_volumes
+        .iter()
+        .filter(|v| {
+            v.usage_data
+                .as_ref()
+                .map(|u| u.ref_count == 0)
+                .unwrap_or(false)
+        })
+        .map(|v| {
+            v.usage_data
+                .as_ref()
+                .map(|u| u.size.max(0) as u64)
+                .unwrap_or(0)
+        })
+        .sum();
+
+    let df_build_cache = df.build_cache.unwrap_or_default();
+    let build_cache_bytes: u64 = df_build_cache
+        .iter()
+        .map(|b| b.size.unwrap_or(0).max(0) as u64)
+        .sum();
+    let reclaimable_build_cache: u64 = df_build_cache
+        .iter()
+        .filter(|b| b.in_use != Some(true))
+        .map(|b| b.size.unwrap_or(0).max(0) as u64)
+        .sum();
+
+    let docker_active_bytes = images_bytes + containers_bytes + volumes_bytes + build_cache_bytes;
+    let docker_reclaimable_bytes =
+        reclaimable_images + reclaimable_volumes + reclaimable_build_cache;
+    let vhdx_overhead_bytes = vhdx_size_bytes.saturating_sub(docker_active_bytes);
+
+    Ok(DiskOverview {
+        distro_name: distro,
+        vhdx_path,
+        vhdx_size_bytes,
+        is_sparse,
+        images_bytes,
+        containers_bytes,
+        volumes_bytes,
+        build_cache_bytes,
+        docker_active_bytes,
+        docker_reclaimable_bytes,
+        vhdx_overhead_bytes,
+    })
+}
+
+#[tauri::command]
+pub async fn prune_storage(
+    state: State<'_, Arc<AppState>>,
+    req: PruneRequest,
+) -> Result<PruneReport, String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    let mut containers_deleted = 0usize;
+    let mut images_deleted = 0usize;
+    let mut volumes_deleted = 0usize;
+    let mut reclaimed = 0u64;
+
+    if req.containers {
+        let res = docker
+            .prune_containers(None::<PruneContainersOptions<String>>)
+            .await
+            .map_err(|e| format!("Prune containers failed: {e}"))?;
+        containers_deleted = res.containers_deleted.map(|v| v.len()).unwrap_or(0);
+        reclaimed += res.space_reclaimed.unwrap_or(0).max(0) as u64;
+    }
+
+    if req.images {
+        let mut filters = HashMap::new();
+        if req.all_unused_images {
+            filters.insert("dangling".to_string(), vec!["false".to_string()]);
+        } else {
+            filters.insert("dangling".to_string(), vec!["true".to_string()]);
+        }
+        let res = docker
+            .prune_images(Some(PruneImagesOptions { filters }))
+            .await
+            .map_err(|e| format!("Prune images failed: {e}"))?;
+        images_deleted = res.images_deleted.map(|v| v.len()).unwrap_or(0);
+        reclaimed += res.space_reclaimed.unwrap_or(0).max(0) as u64;
+    }
+
+    if req.volumes {
+        let res = docker
+            .prune_volumes(None::<PruneVolumesOptions<String>>)
+            .await
+            .map_err(|e| format!("Prune volumes failed: {e}"))?;
+        volumes_deleted = res.volumes_deleted.map(|v| v.len()).unwrap_or(0);
+        reclaimed += res.space_reclaimed.unwrap_or(0).max(0) as u64;
+    }
+
+    if req.build_cache {
+        #[cfg(target_os = "windows")]
+        {
+            let cache_before: u64 = docker
+                .df()
+                .await
+                .ok()
+                .and_then(|d| d.build_cache)
+                .unwrap_or_default()
+                .iter()
+                .map(|b| b.size.unwrap_or(0).max(0) as u64)
+                .sum();
+
+            let distro = state.active_distro().await;
+            let out = crate::engine::wsl::wsl_async_command()
+                .args([
+                    "-d",
+                    &distro,
+                    "-u",
+                    "root",
+                    "--",
+                    "docker",
+                    "builder",
+                    "prune",
+                    "-af",
+                ])
+                .output()
+                .await
+                .map_err(|e| format!("Prune build cache failed: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("Prune build cache failed: {err}"));
+            }
+
+            let cache_after: u64 = docker
+                .df()
+                .await
+                .ok()
+                .and_then(|d| d.build_cache)
+                .unwrap_or_default()
+                .iter()
+                .map(|b| b.size.unwrap_or(0).max(0) as u64)
+                .sum();
+            reclaimed += cache_before.saturating_sub(cache_after);
+        }
+    }
+
+    let fstrim_result = if req.run_fstrim_after {
+        #[cfg(target_os = "windows")]
+        {
+            let distro = state.active_distro().await;
+            Some(run_fstrim_on_distro(&distro).await?)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(PruneReport {
+        containers_deleted,
+        images_deleted,
+        volumes_deleted,
+        docker_reclaimed_bytes: reclaimed,
+        fstrim_result,
+    })
+}
+
+#[tauri::command]
+pub async fn run_fstrim(state: State<'_, Arc<AppState>>) -> Result<ReclaimResult, String> {
+    state.touch_activity();
+    #[cfg(target_os = "windows")]
+    {
+        let distro = state.active_distro().await;
+        run_fstrim_on_distro(&distro).await
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("fstrim is only used on WSL2 VHDX disks".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn toggle_sparse_vhd(
+    state: State<'_, Arc<AppState>>,
+    distro: String,
+    enable: bool,
+) -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let res = set_distro_sparse(&distro, enable).await?;
+        if distro.eq_ignore_ascii_case(&state.active_distro().await) {
+            let _ = state.ensure_awake().await;
+        }
+        Ok(res)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (state, distro, enable);
+        Err("Sparse VHD is Windows-only".to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn list_wsl_distros() -> Result<Vec<WslDistroInfo>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        tokio::task::spawn_blocking(|| list_wsl_distros_sync(true))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(vec![])
+    }
+}
+
+#[tauri::command]
+pub async fn switch_engine(
+    state: State<'_, Arc<AppState>>,
+    mode: EngineMode,
+) -> Result<(), String> {
+    let mut cfg = state.config.write().await;
+    cfg.engine_mode = mode;
+    save_app_config(&cfg)?;
+    drop(cfg);
+    let distro = state.active_distro().await;
+    state.invalidate_distro_socat(&distro).await;
+    state.reset_docker_client().await;
+    *state.engine_state.write().await = EngineState::Stopped;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn provision_alpine_vm(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    force_reinstall: bool,
+) -> Result<(), String> {
+    *state.engine_state.write().await = EngineState::Provisioning;
+    let cfg = state.config.read().await.clone();
+
+    #[cfg(target_os = "windows")]
+    let res = wsl_provision_alpine(Some(&app), &cfg, force_reinstall).await;
+    #[cfg(not(target_os = "windows"))]
+    let res: Result<(), String> = {
+        let _ = (app, force_reinstall, cfg);
+        Err("Alpine WSL2 provisioning is Windows-only".to_string())
+    };
+
+    match res {
+        Ok(()) => {
+            let mut cfg_w = state.config.write().await;
+            cfg_w.engine_mode = EngineMode::ManagedAlpine;
+            save_app_config(&cfg_w)?;
+            drop(cfg_w);
+            let distro = state.active_distro().await;
+            state.invalidate_distro_socat(&distro).await;
+            state.reset_docker_client().await;
+            *state.engine_state.write().await = EngineState::Running;
+            Ok(())
+        }
+        Err(e) => {
+            *state.engine_state.write().await = EngineState::Error(e.clone());
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn start_engine(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.ensure_awake().await
+}
+
+#[tauri::command]
+pub async fn stop_engine(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let cfg = state.config.read().await.clone();
+    #[cfg(target_os = "windows")]
+    {
+        WslBackend.stop(&cfg).await?;
+    }
+    state.reset_docker_client().await;
+    *state.engine_state.write().await = EngineState::Stopped;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sleep_engine(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let cfg = state.config.read().await.clone();
+    #[cfg(target_os = "windows")]
+    {
+        WslBackend.sleep(&cfg).await?;
+    }
+    state.reset_docker_client().await;
+    *state.engine_state.write().await = if matches!(cfg.engine_mode, EngineMode::ManagedAlpine) {
+        EngineState::Sleeping
+    } else {
+        EngineState::Stopped
+    };
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_wsl_config() -> Result<(WslConfigSettings, String), String> {
+    Ok((
+        load_wsl_config(),
+        wslconfig_path().to_string_lossy().to_string(),
+    ))
+}
+
+#[tauri::command]
+pub async fn save_wsl_config_cmd(settings: WslConfigSettings) -> Result<(), String> {
+    save_wsl_config(&settings)
+}
+
+#[tauri::command]
+pub async fn get_app_config(state: State<'_, Arc<AppState>>) -> Result<AppConfig, String> {
+    Ok(state.config.read().await.clone())
+}
+
+#[tauri::command]
+pub async fn save_app_config_cmd(
+    state: State<'_, Arc<AppState>>,
+    config: AppConfig,
+) -> Result<(), String> {
+    save_app_config(&config)?;
+    state
+        .minimize_to_tray
+        .store(config.minimize_to_tray, Ordering::Relaxed);
+    let want_default_pipe = config.bind_default_docker_pipe;
+    *state.config.write().await = config;
+    if want_default_pipe {
+        AppState::ensure_default_pipe_listener(state.inner().clone()).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_proxy_status(state: State<'_, Arc<AppState>>) -> Result<ProxyStatus, String> {
+    Ok(ProxyStatus {
+        primary_pipe: PRIMARY_PIPE_NAME.to_string(),
+        primary_listening: state.primary_listening.load(Ordering::Relaxed),
+        default_pipe: DEFAULT_DOCKER_PIPE_NAME.to_string(),
+        default_pipe_listening: state.default_pipe_listening.load(Ordering::Relaxed),
+        default_pipe_note: state.default_pipe_note.read().await.clone(),
+        active_connections: state.active_connections.load(Ordering::Relaxed),
+    })
+}
+
+#[tauri::command]
+pub async fn retry_default_pipe(state: State<'_, Arc<AppState>>) -> Result<ProxyStatus, String> {
+    AppState::ensure_default_pipe_listener(state.inner().clone()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    get_proxy_status(state).await
+}
+
+#[tauri::command]
+pub async fn check_environment(
+    state: State<'_, Arc<AppState>>,
+) -> Result<EnvironmentStatus, String> {
+    let cfg = state.config.read().await.clone();
+    tokio::task::spawn_blocking(move || bootstrap::check_environment_status(&cfg))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+#[tauri::command]
+pub async fn install_wsl2(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<WslInstallOutcome, String> {
+    let outcome = bootstrap::install_wsl2_elevated(Some(&app)).await?;
+    let mut cfg = state.config.write().await;
+    cfg.pending_setup_after_reboot = outcome.needs_reboot;
+    save_app_config(&cfg)?;
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub async fn auto_setup_environment(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    install_vm: bool,
+    install_cli: bool,
+    force_cli: bool,
+) -> Result<EnvironmentStatus, String> {
+    if install_vm {
+        *state.engine_state.write().await = EngineState::Provisioning;
+    }
+    let cfg = state.config.read().await.clone();
+    let res = bootstrap::run_auto_setup(Some(&app), &cfg, install_vm, install_cli, force_cli).await;
+
+    match res {
+        Ok(status) => {
+            let mut cfg_w = state.config.write().await;
+            if install_vm {
+                cfg_w.engine_mode = EngineMode::ManagedAlpine;
+            }
+            cfg_w.pending_setup_after_reboot = false;
+            save_app_config(&cfg_w)?;
+            drop(cfg_w);
+
+            if install_vm {
+                let distro = state.active_distro().await;
+                state.invalidate_distro_socat(&distro).await;
+                state.reset_docker_client().await;
+                *state.engine_state.write().await = EngineState::Running;
+            }
+            Ok(status)
+        }
+        Err(e) => {
+            if install_vm {
+                *state.engine_state.write().await = EngineState::Error(e.clone());
+            }
+            Err(e)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn install_docker_cli(
+    app: AppHandle,
+    force: bool,
+) -> Result<CliInstallResult, String> {
+    bootstrap::install_windows_docker_cli(Some(&app), force).await
+}
+
+#[tauri::command]
+pub async fn get_launch_at_startup() -> Result<bool, String> {
+    tokio::task::spawn_blocking(bootstrap::get_launch_at_startup)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+}
+
+#[tauri::command]
+pub async fn set_launch_at_startup(enable: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || bootstrap::set_launch_at_startup(enable))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}

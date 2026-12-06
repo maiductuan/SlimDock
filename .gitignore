@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+dist/
+.pnpm-store/
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Local caches & logs
+*.log
+*.tmp
+.env
+.env.*
+.codegraph/
+.DS_Store
+Thumbs.db
