@@ -1,6 +1,6 @@
 [package]
 name = "slimdock"
-version = "0.1.0"
+version = "0.2.0"
 description = "Ultra-lightweight Docker desktop client with disk-reclaim & auto-sleep"
 authors = ["maiductuan"]
 license = "AGPL-3.0-only"

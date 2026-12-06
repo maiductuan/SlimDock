@@ -4,6 +4,17 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-06
+
+### Added
+- **Cross-Platform Runtime Backends (`Windows`, `macOS`, `Linux`)**:
+  - **Windows (WSL2)**: Unified under the `RuntimeBackend` trait alongside dedicated Alpine Micro-VM (`slimdock`), existing WSL2 distro attach, Named Pipe proxy, Sparse VHD + `fstrim`, and Windows Registry startup integration.
+  - **macOS (Apple Virtualization.framework via Lima)**: Dedicated `slimdock` VM (`vmType: vz`, `virtiofs`, Rosetta on Apple Silicon), Wake-on-Connect Unix socket proxy (`~/.slimdock/docker.sock`), APFS sparse block accounting + `fstrim`, Colima/OrbStack/Rancher Desktop external socket detection, Homebrew auto-setup, and `LaunchAgent` startup.
+  - **Linux (Native)**: Zero-VM `/var/run/docker.sock` & rootless support, systemd socket-activation Auto-Sleep (`docker.service` stopped with `docker.socket` kept alive), `pkexec` Docker Engine & `/etc/docker/daemon.json` hygiene auto-setup, and XDG `.desktop` autostart.
+- **Cross-Platform UI & CI/Release Automation**:
+  - Dynamic platform adaptation in `SetupWizard`, `Sidebar`, `Dashboard`, `DiskOptimizer`, `Settings` (including Apple VZ VM RAM/CPU sizing), and cross-platform CLI snippets.
+  - GitHub Actions CI (`ci.yml`) and multi-target Release matrix (`release.yml`) for `windows-latest`, `ubuntu-22.04`, and `macos-latest` (`aarch64-apple-darwin` & `x86_64-apple-darwin`).
+
 ## [0.1.0] - 2026-12-06
 
 ### Added
@@ -20,9 +31,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 30-second Auto-Sleep Watchdog that terminates the `slimdock` Micro-VM only when idle, zero CLI connections are active, and zero containers are running.
 - **UI & Observability**:
   - **Dashboard**, **Containers** (Compose grouping, batch Start/Stop/Restart App, clickable port URL copy, Logs + Copy, Exec, Inspect JSON), **Images** (search, live Pull progress, Force Remove, **Image Details** drawer with Overview, Layers bloat analyzer & Inspect JSON), **Volumes**, **Disk Optimizer** (VHDX overhead bar, Sparse VHD toggle, selective prune & `fstrim`), **Engine & VM Settings**, Light/Dark themes, and **System Tray** (`--minimized` startup option).
-- **Cross-Platform Runtime Backends (`Windows`, `macOS`, `Linux`)**:
-  - **Windows (WSL2)**: Dedicated Alpine Micro-VM (`slimdock`), existing WSL2 distro attach, Named Pipe proxy, Sparse VHD + `fstrim`, and Windows Registry startup integration.
-  - **macOS (Apple Virtualization.framework via Lima)**: Dedicated `slimdock` VM (`vmType: vz`, `virtiofs`, Rosetta on Apple Silicon), Wake-on-Connect Unix socket proxy (`~/.slimdock/docker.sock`), APFS sparse block accounting + `fstrim`, Colima/OrbStack external socket detection, Homebrew auto-setup, and `LaunchAgent` startup.
-  - **Linux (Native)**: Zero-VM `/var/run/docker.sock` & rootless support, systemd socket-activation Auto-Sleep (`docker.service` stopped with `docker.socket` kept alive), `pkexec` Docker Engine & `/etc/docker/daemon.json` hygiene auto-setup, and XDG `.desktop` autostart.
-- **Open-Source Release & CI/Release Automation**:
-  - Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)** with full documentation suite and GitHub Actions CI/Release matrix for `windows-latest`, `ubuntu-22.04`, and `macos-latest`.
+- **Open-Source Release**:
+  - Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)** with full documentation suite.
