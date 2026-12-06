@@ -5,6 +5,7 @@ import {
   HardDrive,
   Layers,
   Moon,
+  Network,
   Play,
   Settings,
   Sun,
@@ -74,6 +75,12 @@ export function Sidebar({
       icon: Database,
       badge: overview?.volumes_count,
     },
+    {
+      id: "networks",
+      label: "Networks",
+      icon: Network,
+      badge: overview?.networks_count,
+    },
     { id: "disk", label: "Disk Optimizer", icon: HardDrive },
     { id: "settings", label: "Engine & VM", icon: Settings },
   ];
@@ -90,7 +97,7 @@ export function Sidebar({
               SlimDock
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono truncate">
-              v0.1 · {overview?.platform_label ?? "Container Engine"}
+              v0.2 · {overview?.platform_label ?? "Container Engine"}
             </div>
           </div>
         </div>

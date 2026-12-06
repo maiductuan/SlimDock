@@ -9,6 +9,7 @@ import {
   Save,
   Sparkles,
   Terminal,
+  UploadCloud,
   Wrench,
 } from "lucide-react";
 import { api, formatBytes } from "../api";
@@ -28,6 +29,7 @@ interface SettingsProps {
   provisionProgress: ProvisionProgress | null;
   onEngineChanged: () => void;
   onOpenSetup: () => void;
+  onOpenMigration: () => void;
 }
 
 export function Settings({
@@ -37,6 +39,7 @@ export function Settings({
   provisionProgress,
   onEngineChanged,
   onOpenSetup,
+  onOpenMigration,
 }: SettingsProps) {
   const [distros, setDistros] = useState<WslDistroInfo[]>([]);
   const [wslCfg, setWslCfg] = useState<WslConfigSettings | null>(null);
@@ -770,6 +773,30 @@ export function Settings({
             </div>
           )}
         </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0">
+            <UploadCloud className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              Migrate Data from Docker Desktop / Other Runtime
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Copy Volumes and Images from Docker Desktop, Colima, OrbStack, or
+              an external daemon into SlimDock before uninstalling Docker Desktop.
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={onOpenMigration}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 shrink-0"
+        >
+          <UploadCloud className="w-3.5 h-3.5" />
+          Open Migration Wizard
+        </button>
       </div>
     </div>
   );

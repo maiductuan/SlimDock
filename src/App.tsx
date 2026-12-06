@@ -4,10 +4,12 @@ import { X } from "lucide-react";
 import { api } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { SetupWizard } from "./components/SetupWizard";
+import { MigrationModal } from "./components/MigrationModal";
 import { Dashboard } from "./pages/Dashboard";
 import { Containers } from "./pages/Containers";
 import { Images } from "./pages/Images";
 import { Volumes } from "./pages/Volumes";
+import { Networks } from "./pages/Networks";
 import { DiskOptimizer } from "./pages/DiskOptimizer";
 import { Settings } from "./pages/Settings";
 import type {
@@ -16,7 +18,9 @@ import type {
   DiskOverview,
   EnvironmentStatus,
   ImageSummary,
+  MigrationProgressEvent,
   NavTab,
+  NetworkSummary,
   OverviewInfo,
   ProvisionProgress,
   ProxyStatus,
@@ -52,6 +56,7 @@ export default function App() {
   const [containers, setContainers] = useState<ContainerSummary[]>([]);
   const [images, setImages] = useState<ImageSummary[]>([]);
   const [volumes, setVolumes] = useState<VolumeSummary[]>([]);
+  const [networks, setNetworks] = useState<NetworkSummary[]>([]);
   const [disk, setDisk] = useState<DiskOverview | null>(null);
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
   const appConfigRef = useRef<AppConfig | null>(null);
@@ -59,6 +64,7 @@ export default function App() {
   const [proxyStatus, setProxyStatus] = useState<ProxyStatus | null>(null);
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus | null>(null);
   const [showSetupWizard, setShowSetupWizard] = useState(false);
+  const [showMigrationModal, setShowMigrationModal] = useState(false);
   const [setupProgress, setSetupProgress] = useState<SetupProgress | null>(
     null
   );
@@ -67,6 +73,8 @@ export default function App() {
   const [pullProgress, setPullProgress] = useState<PullProgressEvent | null>(
     null
   );
+  const [migrationProgress, setMigrationProgress] =
+    useState<MigrationProgressEvent | null>(null);
 
   const [busyEngine, setBusyEngine] = useState(false);
   const [trimBusy, setTrimBusy] = useState(false);
@@ -98,6 +106,13 @@ export default function App() {
         setImages(await api.listImages());
       } else if (tab === "volumes") {
         setVolumes(await api.listVolumes());
+      } else if (tab === "networks") {
+        const [nets, ctrs] = await Promise.all([
+          api.listNetworks(),
+          api.listContainers(),
+        ]);
+        setNetworks(nets);
+        setContainers(ctrs);
       } else if (tab === "disk") {
         if (includeDisk) {
           setDisk(await api.getDiskOverview());
@@ -194,10 +209,17 @@ export default function App() {
     const unlistenPull = listen<PullProgressEvent>("pull-progress", (ev) => {
       setPullProgress(ev.payload);
     });
+    const unlistenMigration = listen<MigrationProgressEvent>(
+      "migration-progress",
+      (ev) => {
+        setMigrationProgress(ev.payload);
+      }
+    );
     return () => {
       unlistenSetup.then((fn) => fn());
       unlistenProv.then((fn) => fn());
       unlistenPull.then((fn) => fn());
+      unlistenMigration.then((fn) => fn());
     };
   }, []);
 
@@ -313,6 +335,15 @@ export default function App() {
           <Volumes
             volumes={volumes}
             onRefresh={() => refreshAll(false)}
+            onOpenMigration={() => setShowMigrationModal(true)}
+          />
+        )}
+
+        {activeTab === "networks" && (
+          <Networks
+            networks={networks}
+            containers={containers}
+            onRefresh={() => refreshAll(false)}
           />
         )}
 
@@ -339,6 +370,7 @@ export default function App() {
               refreshEnv();
               setShowSetupWizard(true);
             }}
+            onOpenMigration={() => setShowMigrationModal(true)}
           />
         )}
       </main>
@@ -351,6 +383,17 @@ export default function App() {
           onRefreshEnv={refreshEnv}
           onCompleted={() => refreshAll(true, true)}
           onClose={() => setShowSetupWizard(false)}
+        />
+      )}
+
+      {showMigrationModal && (
+        <MigrationModal
+          migrationProgress={migrationProgress}
+          onCompleted={() => refreshAll(true)}
+          onClose={() => {
+            setShowMigrationModal(false);
+            setMigrationProgress(null);
+          }}
         />
       )}
     </div>

@@ -1,5 +1,6 @@
 pub mod docker_api;
 pub mod engine;
+pub mod migration;
 pub mod proxy;
 
 use crate::engine::config::load_app_config;
@@ -60,7 +61,21 @@ pub fn run() {
             docker_api::pull_image,
             docker_api::remove_image,
             docker_api::list_volumes,
+            docker_api::create_volume,
+            docker_api::get_volume_details,
             docker_api::remove_volume,
+            docker_api::list_networks,
+            docker_api::get_network_details,
+            docker_api::create_network,
+            docker_api::remove_network,
+            docker_api::connect_network,
+            docker_api::disconnect_network,
+            docker_api::prune_networks,
+            migration::browse_volume_files,
+            migration::export_volume_tar,
+            migration::discover_migration_sources,
+            migration::inspect_migration_source,
+            migration::run_migration,
             docker_api::get_disk_overview,
             docker_api::prune_storage,
             docker_api::run_fstrim,

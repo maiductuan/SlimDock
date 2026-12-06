@@ -3,16 +3,27 @@ import type {
   AppConfig,
   CliInstallResult,
   ContainerSummary,
+  CreateNetworkRequest,
   DiskOverview,
   EngineMode,
   EnvironmentStatus,
   ImageDetails,
   ImageSummary,
+  MigrationInventory,
+  MigrationReport,
+  MigrationRequest,
+  MigrationSource,
+  NetworkDetails,
+  NetworkSummary,
   OverviewInfo,
   ProxyStatus,
+  PruneNetworksReport,
   PruneReport,
   PruneRequest,
   ReclaimResult,
+  VolumeDetails,
+  VolumeExportResult,
+  VolumeFileEntry,
   VolumeSummary,
   WslConfigSettings,
   WslDistroInfo,
@@ -39,8 +50,33 @@ export const api = {
   removeImage: (id: string, force = false) =>
     invoke<void>("remove_image", { id, force }),
   listVolumes: () => invoke<VolumeSummary[]>("list_volumes"),
+  createVolume: (name: string, driver?: string) =>
+    invoke<VolumeSummary>("create_volume", { name, driver }),
+  getVolumeDetails: (name: string) =>
+    invoke<VolumeDetails>("get_volume_details", { name }),
+  browseVolumeFiles: (name: string, subpath?: string) =>
+    invoke<VolumeFileEntry[]>("browse_volume_files", { name, subpath }),
+  exportVolumeTar: (name: string) =>
+    invoke<VolumeExportResult>("export_volume_tar", { name }),
   removeVolume: (name: string, force = false) =>
     invoke<void>("remove_volume", { name, force }),
+  listNetworks: () => invoke<NetworkSummary[]>("list_networks"),
+  getNetworkDetails: (id: string) =>
+    invoke<NetworkDetails>("get_network_details", { id }),
+  createNetwork: (req: CreateNetworkRequest) =>
+    invoke<string>("create_network", { req }),
+  removeNetwork: (id: string) => invoke<void>("remove_network", { id }),
+  connectNetwork: (networkId: string, containerId: string) =>
+    invoke<void>("connect_network", { networkId, containerId }),
+  disconnectNetwork: (networkId: string, containerId: string, force = false) =>
+    invoke<void>("disconnect_network", { networkId, containerId, force }),
+  pruneNetworks: () => invoke<PruneNetworksReport>("prune_networks"),
+  discoverMigrationSources: () =>
+    invoke<MigrationSource[]>("discover_migration_sources"),
+  inspectMigrationSource: (endpoint: string) =>
+    invoke<MigrationInventory>("inspect_migration_source", { endpoint }),
+  runMigration: (req: MigrationRequest) =>
+    invoke<MigrationReport>("run_migration", { req }),
   getDiskOverview: () => invoke<DiskOverview>("get_disk_overview"),
   pruneStorage: (req: PruneRequest) =>
     invoke<PruneReport>("prune_storage", { req }),

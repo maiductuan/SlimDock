@@ -17,7 +17,14 @@ use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::image::{
     CreateImageOptions, ListImagesOptions, PruneImagesOptions, RemoveImageOptions,
 };
-use bollard::volume::{ListVolumesOptions, PruneVolumesOptions, RemoveVolumeOptions};
+use bollard::models::{EndpointSettings, Ipam, IpamConfig, MountPointTypeEnum};
+use bollard::network::{
+    ConnectNetworkOptions, CreateNetworkOptions, DisconnectNetworkOptions, InspectNetworkOptions,
+    ListNetworksOptions, PruneNetworksOptions,
+};
+use bollard::volume::{
+    CreateVolumeOptions, ListVolumesOptions, PruneVolumesOptions, RemoveVolumeOptions,
+};
 use bollard::Docker;
 use futures_util::future::try_join_all;
 use futures_util::StreamExt;
@@ -84,6 +91,7 @@ pub struct OverviewInfo {
     pub running_containers: usize,
     pub images_count: usize,
     pub volumes_count: usize,
+    pub networks_count: usize,
     pub mem_total_bytes: Option<i64>,
     pub ncpu: Option<i64>,
 }
@@ -165,9 +173,10 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
         if let Ok(docker) = state.docker().await {
             let cached_ver = state.cached_docker_version.read().await.clone();
             if let Some((docker_version, api_version)) = cached_ver {
-                let (info_res, vol_res) = tokio::join!(
+                let (info_res, vol_res, net_res) = tokio::join!(
                     docker.info(),
-                    docker.list_volumes(None::<ListVolumesOptions<String>>)
+                    docker.list_volumes(None::<ListVolumesOptions<String>>),
+                    docker.list_networks(None::<ListNetworksOptions<String>>)
                 );
                 if let Ok(info) = info_res {
                     let volumes_count = vol_res
@@ -175,6 +184,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .and_then(|v| v.volumes)
                         .map(|v| v.len())
                         .unwrap_or(0);
+                    let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
                     return Ok(OverviewInfo {
                         platform: current_platform().to_string(),
                         platform_label: current_platform_label().to_string(),
@@ -188,15 +198,17 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         running_containers: info.containers_running.unwrap_or(0).max(0) as usize,
                         images_count: info.images.unwrap_or(0).max(0) as usize,
                         volumes_count,
+                        networks_count,
                         mem_total_bytes: info.mem_total,
                         ncpu: info.ncpu,
                     });
                 }
             } else {
-                let (ver_res, info_res, vol_res) = tokio::join!(
+                let (ver_res, info_res, vol_res, net_res) = tokio::join!(
                     docker.version(),
                     docker.info(),
-                    docker.list_volumes(None::<ListVolumesOptions<String>>)
+                    docker.list_volumes(None::<ListVolumesOptions<String>>),
+                    docker.list_networks(None::<ListNetworksOptions<String>>)
                 );
                 if let Ok(info) = info_res {
                     let version = ver_res.ok();
@@ -209,6 +221,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .and_then(|v| v.volumes)
                         .map(|v| v.len())
                         .unwrap_or(0);
+                    let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
                     return Ok(OverviewInfo {
                         platform: current_platform().to_string(),
                         platform_label: current_platform_label().to_string(),
@@ -222,6 +235,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         running_containers: info.containers_running.unwrap_or(0).max(0) as usize,
                         images_count: info.images.unwrap_or(0).max(0) as usize,
                         volumes_count,
+                        networks_count,
                         mem_total_bytes: info.mem_total,
                         ncpu: info.ncpu,
                     });
@@ -250,16 +264,18 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
             running_containers: 0,
             images_count: 0,
             volumes_count: 0,
+            networks_count: 0,
             mem_total_bytes: None,
             ncpu: None,
         });
     }
 
     let docker = state.docker().await?;
-    let (ver_res, info_res, vol_res) = tokio::join!(
+    let (ver_res, info_res, vol_res, net_res) = tokio::join!(
         docker.version(),
         docker.info(),
-        docker.list_volumes(None::<ListVolumesOptions<String>>)
+        docker.list_volumes(None::<ListVolumesOptions<String>>),
+        docker.list_networks(None::<ListNetworksOptions<String>>)
     );
     let version = ver_res.ok();
     let info = info_res.ok();
@@ -274,6 +290,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
         .and_then(|v| v.volumes)
         .map(|v| v.len())
         .unwrap_or(0);
+    let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
 
     Ok(OverviewInfo {
         platform: current_platform().to_string(),
@@ -300,6 +317,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
             .unwrap_or(0)
             .max(0) as usize,
         volumes_count,
+        networks_count,
         mem_total_bytes: info.as_ref().and_then(|i| i.mem_total),
         ncpu: info.as_ref().and_then(|i| i.ncpu),
     })
@@ -823,23 +841,553 @@ pub async fn remove_image(
 #[tauri::command]
 pub async fn list_volumes(state: State<'_, Arc<AppState>>) -> Result<Vec<VolumeSummaryDto>, String> {
     let docker = state.docker().await?;
-    let res = docker
-        .list_volumes(None::<ListVolumesOptions<String>>)
-        .await
-        .map_err(|e| format!("Failed to list volumes: {e}"))?;
+    let (vol_res, df_res) = tokio::join!(
+        docker.list_volumes(None::<ListVolumesOptions<String>>),
+        docker.df()
+    );
+    let res = vol_res.map_err(|e| format!("Failed to list volumes: {e}"))?;
+
+    let mut df_map: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Ok(df) = df_res {
+        for v in df.volumes.unwrap_or_default() {
+            if let Some(u) = v.usage_data {
+                df_map.insert(v.name, (u.size, u.ref_count));
+            }
+        }
+    }
 
     let vols = res.volumes.unwrap_or_default();
     Ok(vols
         .into_iter()
-        .map(|v| VolumeSummaryDto {
-            name: v.name,
-            driver: v.driver,
-            mountpoint: v.mountpoint,
-            created_at: v.created_at,
-            size_bytes: v.usage_data.as_ref().map(|u| u.size),
-            ref_count: v.usage_data.as_ref().map(|u| u.ref_count),
+        .map(|v| {
+            let df_entry = df_map.get(&v.name).copied();
+            let size_bytes = v
+                .usage_data
+                .as_ref()
+                .map(|u| u.size)
+                .filter(|&s| s >= 0)
+                .or_else(|| df_entry.map(|(s, _)| s));
+            let ref_count = v
+                .usage_data
+                .as_ref()
+                .map(|u| u.ref_count)
+                .filter(|&r| r >= 0)
+                .or_else(|| df_entry.map(|(_, r)| r));
+            VolumeSummaryDto {
+                name: v.name,
+                driver: v.driver,
+                mountpoint: v.mountpoint,
+                created_at: v.created_at,
+                size_bytes,
+                ref_count,
+            }
         })
         .collect())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VolumeContainerRefDto {
+    pub id: String,
+    pub short_id: String,
+    pub name: String,
+    pub state: String,
+    pub status: String,
+    pub destination: String,
+    pub rw: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VolumeDetailsDto {
+    pub name: String,
+    pub driver: String,
+    pub scope: String,
+    pub mountpoint: String,
+    pub created_at: Option<String>,
+    pub size_bytes: Option<i64>,
+    pub ref_count: Option<i64>,
+    pub options: Vec<(String, String)>,
+    pub labels: Vec<(String, String)>,
+    pub used_by_containers: Vec<VolumeContainerRefDto>,
+    pub raw_inspect_json: String,
+}
+
+#[tauri::command]
+pub async fn create_volume(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+    driver: Option<String>,
+) -> Result<VolumeSummaryDto, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Volume name cannot be empty".to_string());
+    }
+    state.touch_activity();
+    let docker = state.docker().await?;
+    let drv = driver
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("local");
+
+    let v = docker
+        .create_volume(CreateVolumeOptions {
+            name: trimmed.to_string(),
+            driver: drv.to_string(),
+            ..Default::default()
+        })
+        .await
+        .map_err(|e| format!("Failed to create volume `{trimmed}`: {e}"))?;
+
+    Ok(VolumeSummaryDto {
+        name: v.name,
+        driver: v.driver,
+        mountpoint: v.mountpoint,
+        created_at: v.created_at,
+        size_bytes: v.usage_data.as_ref().map(|u| u.size),
+        ref_count: v.usage_data.as_ref().map(|u| u.ref_count),
+    })
+}
+
+#[tauri::command]
+pub async fn get_volume_details(
+    state: State<'_, Arc<AppState>>,
+    name: String,
+) -> Result<VolumeDetailsDto, String> {
+    let docker = state.docker().await?;
+    let (vol_res, containers_res, df_res) = tokio::join!(
+        docker.inspect_volume(&name),
+        docker.list_containers(Some(ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        })),
+        docker.df()
+    );
+
+    let vol = vol_res.map_err(|e| format!("Inspect volume `{name}` failed: {e}"))?;
+    let raw_inspect_json =
+        serde_json::to_string_pretty(&vol).map_err(|e| format!("Serialize error: {e}"))?;
+
+    let df_entry = df_res
+        .ok()
+        .and_then(|d| d.volumes)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|v| v.name == vol.name)
+        .and_then(|v| v.usage_data);
+
+    let size_bytes = vol
+        .usage_data
+        .as_ref()
+        .map(|u| u.size)
+        .filter(|&s| s >= 0)
+        .or_else(|| df_entry.as_ref().map(|u| u.size));
+    let ref_count = vol
+        .usage_data
+        .as_ref()
+        .map(|u| u.ref_count)
+        .filter(|&r| r >= 0)
+        .or_else(|| df_entry.as_ref().map(|u| u.ref_count));
+
+    let mut options: Vec<(String, String)> =
+        vol.options.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    options.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut labels: Vec<(String, String)> =
+        vol.labels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    labels.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut used_by_containers = Vec::new();
+    for c in containers_res.unwrap_or_default() {
+        let Some(mounts) = c.mounts else { continue };
+        let matched = mounts.into_iter().find(|m| {
+            m.typ == Some(MountPointTypeEnum::VOLUME) && m.name.as_deref() == Some(name.as_str())
+        });
+        if let Some(m) = matched {
+            let cid = c.id.unwrap_or_default();
+            let cshort: String = cid.chars().take(12).collect();
+            let cname = c
+                .names
+                .unwrap_or_default()
+                .first()
+                .map(|n| n.trim_start_matches('/').to_string())
+                .unwrap_or_else(|| cshort.clone());
+            used_by_containers.push(VolumeContainerRefDto {
+                id: cid,
+                short_id: cshort,
+                name: cname,
+                state: c.state.unwrap_or_else(|| "unknown".to_string()),
+                status: c.status.unwrap_or_default(),
+                destination: m.destination.unwrap_or_default(),
+                rw: m.rw.unwrap_or(true),
+            });
+        }
+    }
+
+    Ok(VolumeDetailsDto {
+        name: vol.name,
+        driver: vol.driver,
+        scope: vol
+            .scope
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "local".to_string()),
+        mountpoint: vol.mountpoint,
+        created_at: vol.created_at,
+        size_bytes,
+        ref_count,
+        options,
+        labels,
+        used_by_containers,
+        raw_inspect_json,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NetworkIpamConfigDto {
+    pub subnet: Option<String>,
+    pub gateway: Option<String>,
+    pub ip_range: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NetworkContainerDto {
+    pub id: String,
+    pub short_id: String,
+    pub name: String,
+    pub ipv4_address: String,
+    pub ipv6_address: String,
+    pub mac_address: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NetworkSummaryDto {
+    pub id: String,
+    pub short_id: String,
+    pub name: String,
+    pub driver: String,
+    pub scope: String,
+    pub internal: bool,
+    pub attachable: bool,
+    pub enable_ipv6: bool,
+    pub containers_count: usize,
+    pub subnet: Option<String>,
+    pub gateway: Option<String>,
+    pub is_system: bool,
+    pub created: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NetworkDetailsDto {
+    pub id: String,
+    pub short_id: String,
+    pub name: String,
+    pub driver: String,
+    pub scope: String,
+    pub internal: bool,
+    pub attachable: bool,
+    pub enable_ipv6: bool,
+    pub is_system: bool,
+    pub created: Option<String>,
+    pub ipam_driver: Option<String>,
+    pub ipam_configs: Vec<NetworkIpamConfigDto>,
+    pub containers: Vec<NetworkContainerDto>,
+    pub options: Vec<(String, String)>,
+    pub labels: Vec<(String, String)>,
+    pub raw_inspect_json: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateNetworkRequest {
+    pub name: String,
+    pub driver: String,
+    pub subnet: Option<String>,
+    pub gateway: Option<String>,
+    pub internal: bool,
+    pub attachable: bool,
+    pub enable_ipv6: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PruneNetworksReport {
+    pub networks_deleted: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn list_networks(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<NetworkSummaryDto>, String> {
+    let docker = state.docker().await?;
+    let list = docker
+        .list_networks(None::<ListNetworksOptions<String>>)
+        .await
+        .map_err(|e| format!("Failed to list networks: {e}"))?;
+
+    let mut out: Vec<NetworkSummaryDto> = list
+        .into_iter()
+        .map(|n| {
+            let id = n.id.unwrap_or_default();
+            let short_id: String = id.chars().take(12).collect();
+            let name = n.name.unwrap_or_else(|| short_id.clone());
+            let first_cfg = n
+                .ipam
+                .as_ref()
+                .and_then(|ipam| ipam.config.as_ref())
+                .and_then(|cfgs| cfgs.first());
+            let subnet = first_cfg.and_then(|c| c.subnet.clone());
+            let gateway = first_cfg.and_then(|c| c.gateway.clone());
+            let containers_count = n.containers.as_ref().map(|c| c.len()).unwrap_or(0);
+            let is_system = crate::migration::is_system_network(&name);
+            NetworkSummaryDto {
+                id,
+                short_id,
+                name,
+                driver: n.driver.unwrap_or_else(|| "bridge".to_string()),
+                scope: n.scope.unwrap_or_else(|| "local".to_string()),
+                internal: n.internal.unwrap_or(false),
+                attachable: n.attachable.unwrap_or(false),
+                enable_ipv6: n.enable_ipv6.unwrap_or(false),
+                containers_count,
+                subnet,
+                gateway,
+                is_system,
+                created: n.created,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.is_system.cmp(&b.is_system).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn get_network_details(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<NetworkDetailsDto, String> {
+    let docker = state.docker().await?;
+    let net = docker
+        .inspect_network(
+            &id,
+            Some(InspectNetworkOptions::<String> {
+                verbose: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .map_err(|e| format!("Inspect network `{id}` failed: {e}"))?;
+
+    let raw_inspect_json =
+        serde_json::to_string_pretty(&net).map_err(|e| format!("Serialize error: {e}"))?;
+    let full_id = net.id.unwrap_or_else(|| id.clone());
+    let short_id: String = full_id.chars().take(12).collect();
+    let name = net.name.unwrap_or_else(|| short_id.clone());
+    let is_system = crate::migration::is_system_network(&name);
+
+    let ipam_driver = net.ipam.as_ref().and_then(|i| i.driver.clone());
+    let ipam_configs: Vec<NetworkIpamConfigDto> = net
+        .ipam
+        .and_then(|i| i.config)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| NetworkIpamConfigDto {
+            subnet: c.subnet,
+            gateway: c.gateway,
+            ip_range: c.ip_range,
+        })
+        .collect();
+
+    let mut containers: Vec<NetworkContainerDto> = net
+        .containers
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(cid, c)| {
+            let cshort: String = cid.chars().take(12).collect();
+            NetworkContainerDto {
+                id: cid,
+                short_id: cshort.clone(),
+                name: c.name.unwrap_or(cshort),
+                ipv4_address: c.ipv4_address.unwrap_or_default(),
+                ipv6_address: c.ipv6_address.unwrap_or_default(),
+                mac_address: c.mac_address.unwrap_or_default(),
+            }
+        })
+        .collect();
+    containers.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let mut options: Vec<(String, String)> = net
+        .options
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    options.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut labels: Vec<(String, String)> = net
+        .labels
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    labels.sort_by(|a, b| a.0.cmp(&b.0));
+
+    Ok(NetworkDetailsDto {
+        id: full_id,
+        short_id,
+        name,
+        driver: net.driver.unwrap_or_else(|| "bridge".to_string()),
+        scope: net.scope.unwrap_or_else(|| "local".to_string()),
+        internal: net.internal.unwrap_or(false),
+        attachable: net.attachable.unwrap_or(false),
+        enable_ipv6: net.enable_ipv6.unwrap_or(false),
+        is_system,
+        created: net.created,
+        ipam_driver,
+        ipam_configs,
+        containers,
+        options,
+        labels,
+        raw_inspect_json,
+    })
+}
+
+#[tauri::command]
+pub async fn create_network(
+    state: State<'_, Arc<AppState>>,
+    req: CreateNetworkRequest,
+) -> Result<String, String> {
+    let trimmed = req.name.trim();
+    if trimmed.is_empty() {
+        return Err("Network name cannot be empty".to_string());
+    }
+    state.touch_activity();
+    let docker = state.docker().await?;
+
+    let subnet = req
+        .subnet
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let gateway = req
+        .gateway
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let ipam = if subnet.is_some() || gateway.is_some() {
+        Ipam {
+            driver: Some("default".to_string()),
+            config: Some(vec![IpamConfig {
+                subnet,
+                gateway,
+                ..Default::default()
+            }]),
+            options: None,
+        }
+    } else {
+        Ipam::default()
+    };
+
+    let driver = if req.driver.trim().is_empty() {
+        "bridge".to_string()
+    } else {
+        req.driver.trim().to_string()
+    };
+
+    let res = docker
+        .create_network(CreateNetworkOptions {
+            name: trimmed.to_string(),
+            check_duplicate: true,
+            driver,
+            internal: req.internal,
+            attachable: req.attachable,
+            ingress: false,
+            ipam,
+            enable_ipv6: req.enable_ipv6,
+            options: HashMap::new(),
+            labels: HashMap::new(),
+        })
+        .await
+        .map_err(|e| format!("Failed to create network `{trimmed}`: {e}"))?;
+
+    Ok(res.id)
+}
+
+#[tauri::command]
+pub async fn remove_network(state: State<'_, Arc<AppState>>, id: String) -> Result<(), String> {
+    if crate::migration::is_system_network(&id) {
+        return Err(format!("Cannot remove built-in system network `{id}`"));
+    }
+    state.touch_activity();
+    let docker = state.docker().await?;
+    if let Ok(net) = docker
+        .inspect_network(&id, None::<InspectNetworkOptions<String>>)
+        .await
+    {
+        if let Some(name) = net.name.as_deref() {
+            if crate::migration::is_system_network(name) {
+                return Err(format!("Cannot remove built-in system network `{name}`"));
+            }
+        }
+    }
+    docker
+        .remove_network(&id)
+        .await
+        .map_err(|e| format!("Remove network failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn connect_network(
+    state: State<'_, Arc<AppState>>,
+    network_id: String,
+    container_id: String,
+) -> Result<(), String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    docker
+        .connect_network(
+            &network_id,
+            ConnectNetworkOptions {
+                container: container_id,
+                endpoint_config: EndpointSettings::default(),
+            },
+        )
+        .await
+        .map_err(|e| format!("Connect container to network failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn disconnect_network(
+    state: State<'_, Arc<AppState>>,
+    network_id: String,
+    container_id: String,
+    force: bool,
+) -> Result<(), String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    docker
+        .disconnect_network(
+            &network_id,
+            DisconnectNetworkOptions {
+                container: container_id,
+                force,
+            },
+        )
+        .await
+        .map_err(|e| format!("Disconnect container from network failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn prune_networks(
+    state: State<'_, Arc<AppState>>,
+) -> Result<PruneNetworksReport, String> {
+    state.touch_activity();
+    let docker = state.docker().await?;
+    let res = docker
+        .prune_networks(None::<PruneNetworksOptions<String>>)
+        .await
+        .map_err(|e| format!("Prune networks failed: {e}"))?;
+    Ok(PruneNetworksReport {
+        networks_deleted: res.networks_deleted.unwrap_or_default(),
+    })
 }
 
 #[tauri::command]

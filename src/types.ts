@@ -28,6 +28,7 @@ export interface OverviewInfo {
   running_containers: number;
   images_count: number;
   volumes_count: number;
+  networks_count: number;
   mem_total_bytes: number | null;
   ncpu: number | null;
 }
@@ -107,6 +108,164 @@ export interface VolumeSummary {
   created_at: string | null;
   size_bytes: number | null;
   ref_count: number | null;
+}
+
+export interface VolumeContainerRef {
+  id: string;
+  short_id: string;
+  name: string;
+  state: string;
+  status: string;
+  destination: string;
+  rw: boolean;
+}
+
+export interface VolumeDetails {
+  name: string;
+  driver: string;
+  scope: string;
+  mountpoint: string;
+  created_at: string | null;
+  size_bytes: number | null;
+  ref_count: number | null;
+  options: Array<[string, string]>;
+  labels: Array<[string, string]>;
+  used_by_containers: VolumeContainerRef[];
+  raw_inspect_json: string;
+}
+
+export interface VolumeFileEntry {
+  name: string;
+  is_dir: boolean;
+  size_bytes: number;
+  modified_epoch: number;
+  permissions: string;
+}
+
+export interface VolumeExportResult {
+  volume_name: string;
+  output_path: string;
+  size_bytes: number;
+}
+
+export interface NetworkIpamConfig {
+  subnet: string | null;
+  gateway: string | null;
+  ip_range: string | null;
+}
+
+export interface NetworkContainerRef {
+  id: string;
+  short_id: string;
+  name: string;
+  ipv4_address: string;
+  ipv6_address: string;
+  mac_address: string;
+}
+
+export interface NetworkSummary {
+  id: string;
+  short_id: string;
+  name: string;
+  driver: string;
+  scope: string;
+  internal: boolean;
+  attachable: boolean;
+  enable_ipv6: boolean;
+  containers_count: number;
+  subnet: string | null;
+  gateway: string | null;
+  is_system: boolean;
+  created: string | null;
+}
+
+export interface NetworkDetails {
+  id: string;
+  short_id: string;
+  name: string;
+  driver: string;
+  scope: string;
+  internal: boolean;
+  attachable: boolean;
+  enable_ipv6: boolean;
+  is_system: boolean;
+  created: string | null;
+  ipam_driver: string | null;
+  ipam_configs: NetworkIpamConfig[];
+  containers: NetworkContainerRef[];
+  options: Array<[string, string]>;
+  labels: Array<[string, string]>;
+  raw_inspect_json: string;
+}
+
+export interface CreateNetworkRequest {
+  name: string;
+  driver: string;
+  subnet: string | null;
+  gateway: string | null;
+  internal: boolean;
+  attachable: boolean;
+  enable_ipv6: boolean;
+}
+
+export interface PruneNetworksReport {
+  networks_deleted: string[];
+}
+
+export interface MigrationSource {
+  id: string;
+  label: string;
+  endpoint: string;
+  kind: string;
+  reachable: boolean;
+  docker_version: string | null;
+  volumes_count: number;
+  images_count: number;
+  note: string | null;
+}
+
+export interface MigrationVolumeItem {
+  name: string;
+  driver: string;
+  size_bytes: number | null;
+  exists_in_target: boolean;
+}
+
+export interface MigrationImageItem {
+  id: string;
+  repo_tag: string;
+  size_bytes: number;
+  exists_in_target: boolean;
+}
+
+export interface MigrationInventory {
+  endpoint: string;
+  docker_version: string | null;
+  volumes: MigrationVolumeItem[];
+  images: MigrationImageItem[];
+}
+
+export interface MigrationRequest {
+  source_endpoint: string;
+  volumes: string[];
+  images: string[];
+  overwrite_existing_volumes: boolean;
+}
+
+export interface MigrationProgressEvent {
+  phase: string;
+  current_item: string;
+  completed_items: number;
+  total_items: number;
+  percent: number;
+  message: string;
+}
+
+export interface MigrationReport {
+  volumes_migrated: string[];
+  images_migrated: string[];
+  skipped: string[];
+  errors: string[];
 }
 
 export interface DiskOverview {
@@ -259,5 +418,6 @@ export type NavTab =
   | "containers"
   | "images"
   | "volumes"
+  | "networks"
   | "disk"
   | "settings";
