@@ -10,14 +10,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Docker Networks Management**:
   - Full **Networks** page with filtering, **Create Network** (`bridge`, `overlay`, `macvlan`, `ipvlan`, custom IPAM subnet/gateway, `attachable`, `internal`, IPv6), **Prune Unused Networks**, system network deletion guard (`bridge`, `host`, `none`), and **Network Details Drawer** (Overview, Connected Containers with Connect/Disconnect, Inspect JSON).
 - **Volume Details, File Explorer & Backup**:
-  - Added `create_volume`, `df()`-enriched size/ref counts, and a 3-tab **Volume Details Drawer** (**Overview** with mounted containers & 1-click **Export Backup `.tar`**, interactive **Files** explorer with breadcrumb navigation, and **Inspect JSON**).
+  - Added `create_volume`, on-demand volume size inspection in **Volume Details** and **Disk Optimizer**, and a 3-tab **Volume Details Drawer** (**Overview** with mounted containers & 1-click **Export Backup `.tar`**, interactive **Files** explorer with breadcrumb navigation, and **Inspect JSON**).
 - **Docker Data Migration Wizard**:
   - Auto-discovers Docker Desktop, Colima, OrbStack, Rancher Desktop, and Linux/Podman sockets (plus custom endpoints) and streams Volumes (`tar`) & Images directly into SlimDock with live progress reporting.
 - **In-App GitHub Releases Auto-Updater**:
   - Automatic background check & 1-click **Download, Install & Restart** (`UpdateModal`) with GitHub HTML fallback when API rate limits apply, supporting Windows silent NSIS/MSI install + relaunch, macOS `.app.tar.gz`/`.dmg`, and Linux AppImage/DEB/RPM.
-- **Live Container Stats, Startup Controls & Single-Instance**:
-  - Live `CPU %`, `RAM`, Network RX/TX, Block I/O, and PIDs badges + **Stats** tab in Containers; `tauri-plugin-single-instance` focus guard; dedicated **Startup & System Tray** instant toggles (including optional `--minimized` and auto-start engine on launch).
+- **Live Container Stats, App Group Totals & Pagination**:
+  - Live `CPU %`, `RAM`, Network RX/TX, Block I/O, and PIDs badges + **Stats** tab in Containers; aggregated **Total CPU% & RAM (%)** pill on Compose/group headers (updated even when collapsed); page-scoped **Live Stats** toggle (up to 25 visible containers on a 12s cadence).
+  - Reusable **Pagination (`15 / 25 / 50`)** across Containers (Compose groups + flat list + 25-row per-group cap), Images, Volumes, and Networks.
+- **Startup Controls, UX Polish & Single-Instance**:
+  - `tauri-plugin-single-instance` focus guard and dedicated **Startup & System Tray** instant toggles (including optional `--minimized` and auto-start engine on launch).
   - Pre-paint theme script + splash loader in `index.html`, top loading bar, shimmer table skeletons, and non-intrusive `Optional` badges for host Docker CLI when an Engine VM is already running.
+
+### Performance
+- Removed `docker.df()` from `list_volumes()` so opening the Volumes tab is near-instant; added a 30-second `volumes_count`/`networks_count` cache in `get_overview`, decoupled non-blocking tab switching with a 15-second freshness cache, and lowered visibility-aware background polling overhead.
 
 ## [0.2.0] - 2026-12-06
 
