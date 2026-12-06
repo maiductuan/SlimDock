@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowDownToLine,
   Check,
   CheckCircle2,
   Copy,
@@ -18,6 +19,7 @@ import type {
   EnvironmentStatus,
   ProvisionProgress,
   ProxyStatus,
+  UpdateInfo,
   WslConfigSettings,
   WslDistroInfo,
 } from "../types";
@@ -27,9 +29,14 @@ interface SettingsProps {
   proxyStatus: ProxyStatus | null;
   envStatus: EnvironmentStatus | null;
   provisionProgress: ProvisionProgress | null;
+  updateInfo: UpdateInfo | null;
+  checkingUpdate: boolean;
+  appVersion: string;
   onEngineChanged: () => void;
   onOpenSetup: () => void;
   onOpenMigration: () => void;
+  onCheckUpdates: () => void;
+  onOpenUpdate: () => void;
 }
 
 export function Settings({
@@ -37,9 +44,14 @@ export function Settings({
   proxyStatus,
   envStatus,
   provisionProgress,
+  updateInfo,
+  checkingUpdate,
+  appVersion,
   onEngineChanged,
   onOpenSetup,
   onOpenMigration,
+  onCheckUpdates,
+  onOpenUpdate,
 }: SettingsProps) {
   const [distros, setDistros] = useState<WslDistroInfo[]>([]);
   const [wslCfg, setWslCfg] = useState<WslConfigSettings | null>(null);
@@ -797,6 +809,47 @@ export function Settings({
           <UploadCloud className="w-3.5 h-3.5" />
           Open Migration Wizard
         </button>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:shadow-none p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-600 dark:text-cyan-400 shrink-0">
+            <ArrowDownToLine className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              Application Updates (v{appVersion})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              {updateInfo?.has_update
+                ? `New version ${updateInfo.latest_tag} is available on GitHub Releases.`
+                : updateInfo
+                ? `You are up to date (${updateInfo.latest_tag}).`
+                : "Check GitHub Releases and download/install updates inside SlimDock."}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            disabled={checkingUpdate}
+            onClick={onCheckUpdates}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-300 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
+            />
+            {checkingUpdate ? "Checking..." : "Check for Updates"}
+          </button>
+          {updateInfo?.has_update && (
+            <button
+              onClick={onOpenUpdate}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950"
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5" />
+              Update to {updateInfo.latest_tag}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

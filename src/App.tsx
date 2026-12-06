@@ -5,6 +5,7 @@ import { api } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { SetupWizard } from "./components/SetupWizard";
 import { MigrationModal } from "./components/MigrationModal";
+import { UpdateModal } from "./components/UpdateModal";
 import { Dashboard } from "./pages/Dashboard";
 import { Containers } from "./pages/Containers";
 import { Images } from "./pages/Images";
@@ -27,6 +28,8 @@ import type {
   PullProgressEvent,
   ReclaimResult,
   SetupProgress,
+  UpdateInfo,
+  UpdateProgressEvent,
   VolumeSummary,
 } from "./types";
 
@@ -65,6 +68,11 @@ export default function App() {
   const [envStatus, setEnvStatus] = useState<EnvironmentStatus | null>(null);
   const [showSetupWizard, setShowSetupWizard] = useState(false);
   const [showMigrationModal, setShowMigrationModal] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<UpdateProgressEvent | null>(null);
   const [setupProgress, setSetupProgress] = useState<SetupProgress | null>(
     null
   );
@@ -91,6 +99,25 @@ export default function App() {
       return env;
     } catch {
       return null;
+    }
+  }, []);
+
+  const handleCheckUpdates = useCallback(async (openModal = false) => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkForUpdates();
+      setUpdateInfo(info);
+      if (openModal) {
+        setShowUpdateModal(true);
+      }
+      return info;
+    } catch (e) {
+      if (openModal) {
+        setBannerErr(String(e));
+      }
+      return null;
+    } finally {
+      setCheckingUpdate(false);
     }
   }, []);
 
@@ -168,6 +195,14 @@ export default function App() {
     });
   }, [refreshEnv]);
 
+  // Silent startup update check (2.5s delay so startup stays instant)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      handleCheckUpdates(false);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [handleCheckUpdates]);
+
   // Initial load + load data whenever user switches tabs
   useEffect(() => {
     refreshAll(true);
@@ -215,11 +250,18 @@ export default function App() {
         setMigrationProgress(ev.payload);
       }
     );
+    const unlistenUpdate = listen<UpdateProgressEvent>(
+      "update-progress",
+      (ev) => {
+        setUpdateProgress(ev.payload);
+      }
+    );
     return () => {
       unlistenSetup.then((fn) => fn());
       unlistenProv.then((fn) => fn());
       unlistenPull.then((fn) => fn());
       unlistenMigration.then((fn) => fn());
+      unlistenUpdate.then((fn) => fn());
     };
   }, []);
 
@@ -279,6 +321,8 @@ export default function App() {
         onSleepEngine={handleSleepEngine}
         theme={theme}
         onToggleTheme={toggleTheme}
+        updateInfo={updateInfo}
+        onOpenUpdate={() => setShowUpdateModal(true)}
       />
 
       <main className="flex-1 overflow-y-auto p-6">
@@ -362,6 +406,9 @@ export default function App() {
             proxyStatus={proxyStatus}
             envStatus={envStatus}
             provisionProgress={provisionProgress}
+            updateInfo={updateInfo}
+            checkingUpdate={checkingUpdate}
+            appVersion={overview?.app_version ?? "0.2.0"}
             onEngineChanged={() => {
               refreshEnv();
               refreshAll(true, true);
@@ -371,6 +418,8 @@ export default function App() {
               setShowSetupWizard(true);
             }}
             onOpenMigration={() => setShowMigrationModal(true)}
+            onCheckUpdates={() => handleCheckUpdates(true)}
+            onOpenUpdate={() => setShowUpdateModal(true)}
           />
         )}
       </main>
@@ -393,6 +442,19 @@ export default function App() {
           onClose={() => {
             setShowMigrationModal(false);
             setMigrationProgress(null);
+          }}
+        />
+      )}
+
+      {showUpdateModal && (
+        <UpdateModal
+          updateInfo={updateInfo}
+          checking={checkingUpdate}
+          updateProgress={updateProgress}
+          onCheckAgain={() => handleCheckUpdates(false)}
+          onClose={() => {
+            setShowUpdateModal(false);
+            setUpdateProgress(null);
           }}
         />
       )}

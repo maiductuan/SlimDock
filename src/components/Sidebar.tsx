@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowDownToLine,
   Box,
   Database,
   HardDrive,
@@ -12,7 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ThemeMode } from "../App";
-import type { NavTab, OverviewInfo } from "../types";
+import type { NavTab, OverviewInfo, UpdateInfo } from "../types";
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -23,6 +24,8 @@ interface SidebarProps {
   onSleepEngine: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  updateInfo: UpdateInfo | null;
+  onOpenUpdate: () => void;
 }
 
 export function Sidebar({
@@ -34,6 +37,8 @@ export function Sidebar({
   onSleepEngine,
   theme,
   onToggleTheme,
+  updateInfo,
+  onOpenUpdate,
 }: SidebarProps) {
   const stateTag = overview?.engine_state.state ?? "Stopped";
   const isRunning = stateTag === "Running";
@@ -97,7 +102,8 @@ export function Sidebar({
               SlimDock
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono truncate">
-              v0.2 · {overview?.platform_label ?? "Container Engine"}
+              v{overview?.app_version ?? "0.2.0"} ·{" "}
+              {overview?.platform_label ?? "Container Engine"}
             </div>
           </div>
         </div>
@@ -173,7 +179,16 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="shrink-0 p-3 border-t border-slate-200 dark:border-zinc-800/80">
+      <div className="shrink-0 p-3 border-t border-slate-200 dark:border-zinc-800/80 space-y-2">
+        {updateInfo?.has_update && (
+          <button
+            onClick={onOpenUpdate}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:hover:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 transition-colors"
+          >
+            <ArrowDownToLine className="w-3.5 h-3.5" />
+            Update {updateInfo.latest_tag}
+          </button>
+        )}
         {isRunning ? (
           <button
             disabled={busyEngine}

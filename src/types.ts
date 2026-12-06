@@ -16,6 +16,7 @@ export type EngineState =
   | { state: "Error"; detail: string };
 
 export interface OverviewInfo {
+  app_version: string;
   platform: PlatformKind;
   platform_label: string;
   engine_state: EngineState;
@@ -266,6 +267,37 @@ export interface MigrationReport {
   images_migrated: string[];
   skipped: string[];
   errors: string[];
+}
+
+export interface ReleaseAssetInfo {
+  name: string;
+  download_url: string;
+  size_bytes: number | null;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  latest_tag: string;
+  has_update: boolean;
+  release_url: string;
+  release_notes: string;
+  asset: ReleaseAssetInfo | null;
+  can_auto_restart: boolean;
+}
+
+export interface UpdateProgressEvent {
+  phase: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number;
+  message: string;
+}
+
+export interface UpdateInstallOutcome {
+  restarted: boolean;
+  message: string;
+  file_path: string;
 }
 
 export interface DiskOverview {

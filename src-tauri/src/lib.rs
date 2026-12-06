@@ -2,6 +2,7 @@ pub mod docker_api;
 pub mod engine;
 pub mod migration;
 pub mod proxy;
+pub mod updater;
 
 use crate::engine::config::load_app_config;
 use crate::engine::{active_backend, EngineMode, EngineState};
@@ -76,6 +77,8 @@ pub fn run() {
             migration::discover_migration_sources,
             migration::inspect_migration_source,
             migration::run_migration,
+            updater::check_for_updates,
+            updater::download_and_install_update,
             docker_api::get_disk_overview,
             docker_api::prune_storage,
             docker_api::run_fstrim,

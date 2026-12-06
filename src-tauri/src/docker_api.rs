@@ -79,6 +79,7 @@ pub fn connect_docker() -> Result<Docker, String> {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OverviewInfo {
+    pub app_version: String,
     pub platform: String,
     pub platform_label: String,
     pub engine_state: EngineState,
@@ -186,6 +187,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .unwrap_or(0);
                     let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
                     return Ok(OverviewInfo {
+                        app_version: env!("CARGO_PKG_VERSION").to_string(),
                         platform: current_platform().to_string(),
                         platform_label: current_platform_label().to_string(),
                         engine_state: EngineState::Running,
@@ -223,6 +225,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .unwrap_or(0);
                     let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
                     return Ok(OverviewInfo {
+                        app_version: env!("CARGO_PKG_VERSION").to_string(),
                         platform: current_platform().to_string(),
                         platform_label: current_platform_label().to_string(),
                         engine_state: EngineState::Running,
@@ -252,6 +255,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
 
     if !matches!(engine_state, EngineState::Running) {
         return Ok(OverviewInfo {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
             platform: current_platform().to_string(),
             platform_label: current_platform_label().to_string(),
             engine_state,
@@ -293,6 +297,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
     let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
 
     Ok(OverviewInfo {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
         platform: current_platform().to_string(),
         platform_label: current_platform_label().to_string(),
         engine_state,

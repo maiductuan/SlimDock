@@ -21,6 +21,8 @@ import type {
   PruneReport,
   PruneRequest,
   ReclaimResult,
+  UpdateInfo,
+  UpdateInstallOutcome,
   VolumeDetails,
   VolumeExportResult,
   VolumeFileEntry,
@@ -77,6 +79,12 @@ export const api = {
     invoke<MigrationInventory>("inspect_migration_source", { endpoint }),
   runMigration: (req: MigrationRequest) =>
     invoke<MigrationReport>("run_migration", { req }),
+  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+  downloadAndInstallUpdate: (downloadUrl: string, assetName: string) =>
+    invoke<UpdateInstallOutcome>("download_and_install_update", {
+      downloadUrl,
+      assetName,
+    }),
   getDiskOverview: () => invoke<DiskOverview>("get_disk_overview"),
   pruneStorage: (req: PruneRequest) =>
     invoke<PruneReport>("prune_storage", { req }),
