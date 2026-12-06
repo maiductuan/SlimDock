@@ -1,17 +1,48 @@
 # Dependencies
 node_modules/
-dist/
 .pnpm-store/
+.npm/
+.yarn/
+
+# Frontend build & caches
+dist/
+dist-ssr/
+build/
+.vite/
+.cache/
+.turbo/
+coverage/
+*.tsbuildinfo
 
 # Rust / Tauri build artifacts
 src-tauri/target/
 src-tauri/gen/
+target/
+**/*.rs.bk
 
-# Local caches & logs
-*.log
-*.tmp
+# IDEs & editors
+.vscode/
+.idea/
+.fleet/
+*.sw?
+*.suo
+*.sln
+
+# Local tooling & temp directories
+.codegraph/
+.claude/
+.cursor/
+.agent/
+tmp/
+temp/
+
+# Environment, logs & OS metadata
 .env
 .env.*
-.codegraph/
+!.env.example
+*.log
+*.tmp
+*.temp
 .DS_Store
 Thumbs.db
+Desktop.ini

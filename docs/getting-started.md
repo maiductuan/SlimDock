@@ -1,73 +1,73 @@
-# Hướng dẫn Cài đặt & Sử dụng SlimDock
+# Getting Started & User Guide
 
-Tài liệu này hướng dẫn bạn cài đặt SlimDock từ con số 0 (máy Windows trắng chưa có gì), gắn vào distro WSL2 có sẵn, dùng song song với Docker Desktop, và sử dụng toàn bộ các màn hình chức năng.
-
----
-
-## 1. Yêu cầu hệ thống
-
-- **Hệ điều hành**: Windows 10 (64-bit, build `19041` trở lên) hoặc Windows 11 (64-bit).
-- **Phần cứng**: CPU hỗ trợ ảo hóa (Intel VT-x / AMD-V) đã được bật trong BIOS/UEFI.
-- **Kết nối mạng**: Cần Internet trong lần đầu chạy Auto-Setup để tải Alpine Linux minirootfs (~3.5 MB), các gói Docker Engine (`apk`) và Windows Docker CLI.
-- **Quyền hạn**: Chỉ cần quyền Administrator (UAC) **duy nhất 1 lần** nếu máy chưa cài WSL2. Các bước cài Alpine Micro-VM, Docker CLI và vận hành hàng ngày chạy dưới quyền user bình thường.
+This guide covers installing SlimDock from scratch on a clean Windows machine, attaching it to an existing WSL2 distribution, running alongside Docker Desktop, and using every UI view.
 
 ---
 
-## 2. Ba kịch bản thiết lập phổ biến
+## 1. System Requirements
 
-### Kịch bản A: Máy Windows mới chưa cài WSL2 hay Docker (Zero-to-Docker)
+- **OS**: Windows 10 (64-bit, build `19041` or later) or Windows 11 (64-bit).
+- **Hardware**: CPU virtualization (`Intel VT-x` / `AMD-V`) enabled in BIOS/UEFI.
+- **Network**: Internet access during initial setup to download the Alpine Linux minirootfs (~3.5 MB), Docker Engine packages (`apk`), and Windows Docker CLI binaries.
+- **Privileges**: Administrator approval (UAC) is only needed **once** if WSL2 is not yet enabled on the PC. Provisioning the Alpine Micro-VM, installing the Windows CLI, and daily usage run with standard user privileges.
 
-Khi mở SlimDock lần đầu trên máy trắng, màn hình **SlimDock Zero-to-Docker Auto-Setup** (`SetupWizard`) sẽ tự động bật lên và kiểm tra 4 mục:
+---
+
+## 2. Three Setup Scenarios
+
+### Scenario A: Clean Windows PC (Zero-to-Docker Auto-Setup)
+
+When launching SlimDock for the first time on a machine without WSL2 or Docker, the **SlimDock Zero-to-Docker Auto-Setup** wizard (`SetupWizard`) opens automatically and checks four components:
 
 1. **Windows Subsystem for Linux (WSL2)**
 2. **Anti-Bloat `.wslconfig` (RAM Cap & Sparse VHD)**
 3. **Docker Engine (Alpine Micro-VM)**
 4. **Windows Docker CLI, Compose & PATH**
 
-**Các bước thực hiện:**
+**Step-by-step:**
 
-0. Mở ứng dụng **SlimDock** (cài từ bộ cài `.exe` / `.msi` trong `src-tauri/target/release/bundle/` sau khi build bằng `pnpm tauri build`, hoặc chạy dev bằng `pnpm tauri dev`).
-1. Nếu mục **WSL2** báo chưa cài:
-   - Bấm **Auto-Install WSL2 (Admin UAC)** và chọn **Yes** trên hộp thoại UAC của Windows.
-   - SlimDock tự chạy `wsl.exe --install --no-distribution` (hoặc tự fallback sang `dism.exe` bật `Microsoft-Windows-Subsystem-Linux` + `VirtualMachinePlatform` + `wsl.exe --set-default-version 2`).
-   - **Trường hợp Windows yêu cầu khởi động lại**: SlimDock sẽ hiện thông báo *Windows Reboot Required* và tự lưu trạng thái chờ. Bạn chỉ cần **Restart Windows**, mở lại SlimDock, wizard sẽ tự hiện lại ở bước tiếp theo.
-   - **Trường hợp WSL2 kích hoạt được ngay không cần reboot**: SlimDock tự động chuyển thẳng sang bước cài VM & CLI.
-2. Khi WSL2 đã sẵn sàng, bấm **1-Click Auto-Setup Everything**:
-   - **Bước 1 — Tối ưu `.wslconfig`**: Tạo (hoặc bổ sung an toàn) file `%USERPROFILE%\.wslconfig` với mức giới hạn RAM = **25% tổng RAM máy** (trong khoảng `2GB` – `6GB`), `swap=1GB`, `autoMemoryReclaim=gradual`, `sparseVhd=true`.
-   - **Bước 2 — Tạo `slimdock` Alpine Micro-VM**: Tải Alpine Linux `latest-stable` minirootfs, import vào `%LOCALAPPDATA%\SlimDock\vm\slimdock`, bật **Sparse VHD**, cài `docker`, `docker-cli-compose`, `docker-cli-buildx`, `util-linux` (`fstrim`), `socat`, ghi `/etc/wsl.conf` và `/etc/docker/daemon.json` chống phình đĩa, rồi khởi động `dockerd`.
-   - **Bước 3 — Cài Windows Docker CLI**: Tải bản stable mới nhất của `docker.exe` vào `%LOCALAPPDATA%\SlimDock\bin`, tải `docker-compose.exe` và `docker-buildx.exe` vào `%USERPROFILE%\.docker\cli-plugins`, thêm thư mục `bin` vào User `PATH` (`HKCU\Environment\Path`) và phát tín hiệu `WM_SETTINGCHANGE`.
-3. **Kiểm tra & chạy dự án**: Mở một cửa sổ PowerShell hoặc Command Prompt **mới** (để nhận `PATH` mới), kiểm tra CLI và chạy thử `docker compose up` trong thư mục dự án có file `compose.yaml` / `docker-compose.yml`:
+1. Open **SlimDock** (via the `.exe` / `.msi` installer from [Releases](https://github.com/maiductuan/SlimDock/releases/latest) or `pnpm tauri dev` from source).
+2. If **WSL2** is missing:
+   - Click **Auto-Install WSL2 (Admin UAC)** and approve the Windows UAC prompt.
+   - SlimDock runs `wsl.exe --install --no-distribution` (falling back to `dism.exe` to enable `Microsoft-Windows-Subsystem-Linux` + `VirtualMachinePlatform` + `wsl.exe --set-default-version 2`).
+   - **If Windows requires a reboot**: SlimDock displays *Windows Reboot Required* and persists `pending_setup_after_reboot`. Restart Windows and reopen SlimDock to continue automatically.
+   - **If WSL2 activates immediately without reboot**: SlimDock automatically proceeds to provisioning.
+3. Once WSL2 is ready, click **1-Click Auto-Setup Everything**:
+   - **Step 1 — Optimize `.wslconfig`**: Creates or updates `%USERPROFILE%\.wslconfig` with a RAM cap equal to **25% of host RAM** (clamped to `2GB`–`6GB`), `swap=1GB`, `autoMemoryReclaim=gradual`, and `sparseVhd=true`.
+   - **Step 2 — Provision `slimdock` Alpine Micro-VM**: Downloads Alpine Linux `latest-stable` minirootfs, imports it into `%LOCALAPPDATA%\SlimDock\vm\slimdock`, enables **Sparse VHD**, installs `docker`, `docker-cli-compose`, `docker-cli-buildx`, `util-linux` (`fstrim`), and `socat`, writes `/etc/wsl.conf` and `/etc/docker/daemon.json`, and starts `dockerd`.
+   - **Step 3 — Install Windows Docker CLI**: Downloads the latest stable `docker.exe` into `%LOCALAPPDATA%\SlimDock\bin`, installs `docker-compose.exe` and `docker-buildx.exe` into `%USERPROFILE%\.docker\cli-plugins`, adds `bin` to User `PATH` (`HKCU\Environment\Path`), and broadcasts `WM_SETTINGCHANGE`.
+4. **Verify & run a project**: Open a **new** PowerShell or Command Prompt window (so it picks up the updated `PATH`) and test:
    ```powershell
    docker version
    docker compose version
    docker ps
-   # Sau đó vào thư mục dự án của bạn:
+   # Then navigate to a project with compose.yaml / docker-compose.yml:
    # cd path\to\your-project
    # docker compose up -d
    ```
 
 ---
 
-### Kịch bản B: Máy đã có sẵn WSL2 (VD: Ubuntu) cài sẵn Docker
+### Scenario B: Existing WSL2 Distro (e.g., Ubuntu) with Docker
 
-Nếu bạn đã cài Docker bên trong một distro WSL2 như `Ubuntu` và không muốn di chuyển image/container cũ:
+If you already run Docker inside an existing WSL2 distribution such as `Ubuntu` and want to keep your current images and containers in place:
 
-1. Ở lần chạy đầu tiên không có file config cũ, SlimDock tự phát hiện distro WSL2 đang chạy có cài Docker và tự động chọn ở chế độ `WslDistro("<tên_distro>")`.
-2. Hoặc bạn có thể vào tab **Engine & VM** → mục **Detected WSL2 Distributions** → bấm **Attach** vào distro bạn muốn.
-3. Nếu máy chưa có `docker.exe` bản Windows (hoặc thiếu `compose`), bấm **Install / Update Docker CLI** trong **Engine & VM** (hoặc nút **Attach to `<distro>` + Install CLI** trên Setup Wizard).
-4. **Cách vận hành & cam kết an toàn ở chế độ `WslDistro`**:
-   - Distro của bạn cần cài sẵn Docker Engine (`/var/run/docker.sock`) và gói `util-linux` nếu muốn dùng `fstrim` (có sẵn mặc định trên Ubuntu/Debian).
-   - Khi bấm **Start Engine**, nếu `dockerd` chưa chạy bên trong distro, SlimDock thử gọi `systemctl start docker` hoặc `service docker start`.
-   - Các nút **Sleep** hoặc **Stop** ở chế độ `WslDistro` sẽ **không bao giờ** chạy `wsl --terminate` lên distro Ubuntu/Debian của bạn để tránh ngắt phiên terminal WSL đang mở. (Chế độ **Auto-Sleep 0% CPU** chỉ áp dụng cho Micro-VM `slimdock` chuyên dụng.)
-   - *Ngoại lệ lưu ý*: Thao tác **Enable Sparse (Re-mounts VM)** trong **Disk Optimizer** bắt buộc chạy `wsl --terminate <distro>` một lần để WSL2 áp dụng cờ Sparse lên `ext4.vhdx`.
+1. On first launch without an existing config file, SlimDock detects a running WSL2 distro with Docker installed and defaults to `WslDistro("<distro_name>")`.
+2. Alternatively, open **Engine & VM** → **Detected WSL2 Distributions** → click **Attach** on your preferred distro.
+3. If Windows `docker.exe` or `compose` is missing on the host, click **Install / Update Docker CLI** in **Engine & VM** (or **Attach to `<distro>` + Install CLI** in the Setup Wizard).
+4. **Behavior & safety in `WslDistro` mode**:
+   - The target distro must have Docker Engine (`/var/run/docker.sock`) installed, plus `util-linux` if you use `fstrim` (included by default on Ubuntu/Debian).
+   - Clicking **Start Engine** attempts `systemctl start docker` or `service docker start` if `dockerd` is stopped.
+   - Clicking **Sleep** or **Stop** in `WslDistro` mode **never** executes `wsl --terminate` on your Ubuntu/Debian distro, so open WSL terminal sessions stay intact. (**Auto-Sleep 0% CPU** applies only to the dedicated `slimdock` Micro-VM.)
+   - *Exception*: Clicking **Enable Sparse (Re-mounts VM)** in **Disk Optimizer** intentionally runs `wsl --terminate <distro>` once so WSL2 can apply the NTFS Sparse attribute to `ext4.vhdx`.
 
 ---
 
-### Kịch bản C: Dùng song song với Docker Desktop
+### Scenario C: Running Alongside Docker Desktop
 
-SlimDock luôn lắng nghe trên pipe chính `\\.\pipe\slimdock_engine` và cố gắng lắng nghe thêm trên pipe mặc định `\\.\pipe\docker_engine` (nếu tùy chọn **Bind default `\\.\pipe\docker_engine` Named Pipe** được bật).
+SlimDock always listens on `\\.\pipe\slimdock_engine` and also binds `\\.\pipe\docker_engine` when **Bind default `\\.\pipe\docker_engine` Named Pipe** is enabled and available.
 
-- **Khi Docker Desktop đang chạy**: Docker Desktop đã giữ quyền sở hữu `\\.\pipe\docker_engine`, nên pipe mặc định trên SlimDock sẽ hiển thị trạng thái `STANDBY`. Bạn vẫn dùng Windows CLI trỏ thẳng vào SlimDock bằng biến môi trường `DOCKER_HOST` *(lưu ý biến này chỉ có hiệu lực trong phiên terminal hiện tại; nếu muốn cố định giữa các phiên hãy thêm vào Windows User Environment Variables hoặc tạo Docker context)*:
+- **While Docker Desktop is running**: Docker Desktop owns `\\.\pipe\docker_engine`, so SlimDock's default pipe card shows `STANDBY`. You can target SlimDock directly from any terminal using `DOCKER_HOST` *(note: setting `DOCKER_HOST` in a shell applies to the current terminal session only; persist it via Windows User Environment Variables or `docker context` if needed)*:
   - **PowerShell**:
     ```powershell
     $env:DOCKER_HOST="npipe:////./pipe/slimdock_engine"
@@ -78,45 +78,45 @@ SlimDock luôn lắng nghe trên pipe chính `\\.\pipe\slimdock_engine` và cố
     set DOCKER_HOST=npipe:////./pipe/slimdock_engine
     docker ps
     ```
-  - *(Lưu ý: Nếu bạn gõ lệnh `docker` từ bên trong shell Linux WSL2, Linux CLI dùng socket `/var/run/docker.sock` nội bộ thay vì Windows `npipe://`. Ngoài ra nếu máy đã có `docker.exe` của Docker Desktop trong System `PATH`, Windows ưu tiên System `PATH` trước User `PATH`, và `docker.exe` đó vẫn tương thích hoàn toàn với `DOCKER_HOST` trỏ về SlimDock.)*
-- **Khi bạn tắt Docker Desktop**: Vào **Engine & VM** → bấm **Retry `docker_engine` Pipe** (hoặc lưu lại cấu hình) để SlimDock tiếp quản `\\.\pipe\docker_engine` ngay lập tức mà không cần khởi động lại app.
+  - *(Note: Running `docker` inside a WSL2 Linux shell uses `/var/run/docker.sock` rather than Windows `npipe://`. If Docker Desktop's `docker.exe` appears earlier in System `PATH`, it remains fully compatible when `DOCKER_HOST` points to SlimDock.)*
+- **After closing Docker Desktop**: Open **Engine & VM** and click **Retry `docker_engine` Pipe** so SlimDock claims `\\.\pipe\docker_engine` immediately without restarting.
 
 ---
 
-## 3. Hướng dẫn sử dụng các màn hình
+## 3. UI Walkthrough
 
 ### Dashboard
-- Hiển thị trạng thái Engine (`Running`, `Sleeping`, `Stopped`, `NotInstalled`, `Provisioning`), số container đang chạy, số image/volume, và kích thước thực tế của file `ext4.vhdx` trên Windows so với dữ liệu Docker đang sử dụng.
-- **1-Click Disk Shrink (`fstrim`)**: Bấm nút **Reclaim Disk Now** để thu hồi ngay các block trống trên `ext4.vhdx` về lại ổ NTFS của Windows.
-- **Windows Named Pipe Bridge**: Theo dõi trạng thái `LISTENING` / `STANDBY` của cả 2 named pipes.
-- Nếu môi trường chưa đầy đủ, banner **Environment Auto-Setup Required** sẽ xuất hiện ở trên cùng kèm nút **Open Auto-Setup**.
+- Displays Engine state (`Running`, `Sleeping`, `Stopped`, `NotInstalled`, `Provisioning`), running/total containers, image/volume counts, and host `ext4.vhdx` disk size vs. active Docker data.
+- **1-Click Disk Shrink (`fstrim`)**: Click **Reclaim Disk Now** to immediately return unallocated ext4 blocks back to Windows NTFS.
+- **Windows Named Pipe Bridge**: Live `LISTENING` / `STANDBY` status for both named pipes.
+- Displays the **Environment Auto-Setup Required** banner with an **Open Auto-Setup** button whenever prerequisites are missing.
 
 ### Containers
-- **Gom nhóm theo Docker Compose (`Group Compose`)**: Các container thuộc cùng một `com.docker.compose.project` được gộp thành một app. Bạn có thể **Start App**, **Restart** hoặc **Stop App** cho toàn bộ stack chỉ bằng 1 lần bấm.
-- **Tìm kiếm & Lọc**: Lọc nhanh theo `All / Running / Stopped` hoặc tìm theo tên container, image, short ID, tên project Compose.
-- **Click copy Port URL**: Bấm trực tiếp vào badge port (ví dụ `8080:80`) để copy nhanh `http://localhost:8080`.
-- **Ngăn kéo chi tiết Container** (bấm vào tên container hoặc nút **Logs**):
-  - **Logs**: Tùy chọn xem `100 / 150 / 300 / 500` dòng cuối kèm timestamp và nút **Copy**.
-  - **Exec**: Chạy trực tiếp lệnh `sh -c <command>` bên trong container.
-  - **Inspect**: Xem toàn bộ JSON inspect cấu hình container.
+- **Docker Compose Grouping (`Group Compose`)**: Containers sharing `com.docker.compose.project` are grouped into collapsible application cards with 1-click **Start App**, **Restart**, and **Stop App** controls.
+- **Search & Filter**: Filter by `All / Running / Stopped` or search by name, image, short ID, or Compose project.
+- **Click-to-Copy Port URLs**: Click any published port badge (e.g., `8080:80`) to copy `http://localhost:8080`.
+- **Container Slide-Over Drawer** (click a container name or **Logs**):
+  - **Logs**: Select `100 / 150 / 300 / 500` tail lines with timestamps and **Copy** button.
+  - **Exec**: Run `sh -c <command>` inside the container.
+  - **Inspect**: Formatted `docker inspect` JSON.
 
 ### Images
-- **Tìm kiếm & Pull**: Lọc danh sách image local theo tên/tag/ID hoặc nhập tên image (ví dụ `alpine:latest`) để Pull với thanh tiến trình realtime.
-- **Xem chi tiết Image (Image Details)**: Bấm vào bất kỳ dòng image nào hoặc bấm nút **Details** để mở ngăn kéo gồm 3 tab:
-  - **Overview**: Platform (`os/arch`), Size, Created, WorkingDir, User, Copy Image ID, Tags/Digests, danh sách **Containers đang sử dụng image này**, `ENTRYPOINT`/`CMD`/`PORTS`/`VOLUMES`, bảng **Environment Variables** (có nút Copy ENV) và **Labels**.
-  - **Layers**: Liệt kê từng layer từ mới đến cũ kèm dung lượng, thanh tỉ lệ kích thước (tô màu cam với các layer nặng `>= 50 MB`) và lệnh Dockerfile đã làm sạch để dễ nhận ra nguyên nhân phình image.
-  - **Inspect JSON**: Toàn bộ dữ liệu `docker inspect` thô và nút Copy JSON.
-- **Xóa & Force Remove**: Nếu xóa thường thất bại vì image đang được container tham chiếu, thanh báo lỗi sẽ hiện nút **Force Remove** để xử lý nhanh.
+- **Filter & Pull**: Search local images by repo/tag/ID or pull images with live progress events.
+- **Image Details Drawer**: Click any image row or its **Details** button to open a slide-over drawer with three tabs:
+  - **Overview**: Platform (`os/arch`), Size, Created, Docker Version, WorkingDir, User, Copy Image ID, Tags/Digests, **Used by Containers**, `ENTRYPOINT`/`CMD`/`PORTS`/`VOLUMES`, **Environment Variables** table (with Copy ENV), and **Labels**.
+  - **Layers**: Every layer with size badge, timestamp, proportional size bar (amber highlight for layers `>= 50 MB`), and cleaned Dockerfile instruction.
+  - **Inspect JSON**: Pretty-printed raw inspect output with Copy JSON.
+- **Remove & Force Remove**: If normal removal fails because a container references the image, a **Force Remove** button appears directly on the error banner.
 
 ### Volumes
-- Liệt kê các Docker volumes hiện có, driver, dung lượng (nếu có) và mountpoint, hỗ trợ xóa từng volume không còn dùng.
+- Lists persistent volumes, drivers, usage sizes, and mountpoints with per-volume removal.
 
 ### Disk Optimizer
-- Thanh phân bổ trực quan chia rõ: **Images**, **Containers RW**, **Volumes**, **Build Cache**, và **VHDX Overhead** (dung lượng đĩa ảo bị phình do block đã xóa nhưng chưa trả về NTFS).
-- **Sparse VHD Toggle**: Bật/tắt chế độ Sparse VHD trực tiếp trên distro đang chọn (`wsl --manage <distro> --set-sparse`).
-- **Selective Prune & Shrink**: Tích chọn từng loại rác cần dọn (Stopped containers, Dangling images, All unused images, BuildKit build cache, Unused anonymous volumes) và tùy chọn tự động chạy `fstrim -v /` ngay sau khi prune.
+- Stacked bar breakdown of **Images**, **Containers RW**, **Volumes**, **Build Cache**, and **VHDX Overhead** (unreclaimed free blocks).
+- **Sparse VHD Toggle**: View and toggle `Sparse VHD: ON/OFF` for the active distro.
+- **Selective Prune & Shrink**: Choose any combination of stopped containers, dangling/unused images, BuildKit cache, and unused anonymous volumes, with an option to run `fstrim -v /` immediately afterward.
 
 ### Engine & VM (Settings) & System Tray
-- **Environment & Windows CLI Readiness**: Xem nhanh 6 chỉ số (`WSL2`, `.wslconfig`, `Engine VM`, `docker.exe`, `compose`, `User PATH`), nút **Install / Update Docker CLI** và **Auto-Setup / Repair Wizard**.
-- **Global WSL2 Resource Caps (`.wslconfig`)**: Chỉnh `memory`, `processors`, `swap`, bật/tắt `sparseVhd=true`, cấu hình `Auto-Sleep (minutes, 0=off)`, `Minimize window to System Tray on close`, `Bind default \\.\pipe\docker_engine`, và **Launch SlimDock minimized at Windows startup**.
-- **System Tray**: Click phải biểu tượng khay hệ thống để **Open SlimDock**, **Start Engine**, **Sleep Engine (0% CPU)**, **Reclaim Disk (`fstrim`)**, hoặc **Quit SlimDock**. *(Lưu ý: Khác với Auto-Sleep chỉ ngủ khi 0 container đang chạy, bấm thủ công **Sleep Engine** ở chế độ `ManagedAlpine` sẽ dừng `dockerd` và terminate Micro-VM ngay lập tức.)*
+- **Environment & Windows CLI Readiness**: Live status badges for `WSL2`, `.wslconfig`, `Engine VM`, `docker.exe`, `compose`, and `User PATH`, plus **Install / Update Docker CLI** and **Auto-Setup / Repair Wizard**.
+- **Global WSL2 Resource Caps (`.wslconfig`)**: Edit `memory`, `processors`, `swap`, `sparseVhd=true`, `Auto-Sleep (minutes, 0=off)`, `Minimize window to System Tray on close`, `Bind default \\.\pipe\docker_engine Named Pipe`, and **Launch SlimDock minimized at Windows startup**.
+- **System Tray**: Right-click tray icon for **Open SlimDock**, **Start Engine**, **Sleep Engine (0% CPU)**, **Reclaim Disk (`fstrim`)**, or **Quit SlimDock**. *(Unlike Auto-Sleep, manually clicking **Sleep Engine** stops `dockerd` and terminates the `slimdock` Micro-VM immediately.)*

@@ -1,61 +1,79 @@
 # SlimDock
 
-**Docker Desktop thay thế siêu nhẹ cho Windows WSL2 — giải quyết triệt để tình trạng ngốn RAM/CPU nền, phình đĩa ảo `ext4.vhdx` hàng chục GB và cài đặt rườm rà trên máy mới.**
+[![Release](https://img.shields.io/github/v/release/maiductuan/SlimDock?include_prereleases&style=flat-square&color=10b981)](https://github.com/maiductuan/SlimDock/releases/latest)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20WSL2-0078d6?style=flat-square)](https://github.com/maiductuan/SlimDock)
+[![Built with Tauri 2 + Rust + React 19](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust%20%2B%20React%2019-f97316?style=flat-square)](https://tauri.app)
 
-Được xây dựng bằng **Tauri 2 (Rust backend + WebView2 hệ thống)** và **React 19**, SlimDock đóng gói một **Alpine Linux Micro-VM** tối giản (~3.5 MB tải về, ~45 MB rootfs) tích hợp sẵn **Auto-Sleep 0% CPU**, **Sparse VHD + 1-Click `fstrim`**, **Anti-Bloat Engine Hygiene**, và **Zero-to-Docker Auto-Setup** cho máy trắng chưa cài gì.
+**An ultra-lightweight Docker Desktop alternative for Windows WSL2 — engineered to eliminate runaway `ext4.vhdx` disk bloat, idle RAM/CPU drain, and painful clean-machine setup.**
 
----
-
-## Tại sao SlimDock ra đời?
-
-Docker Desktop trên Windows truyền thống thường gặp 4 nút thắt lớn:
-
-1. **Phình ổ cứng (`ext4.vhdx` Bloat)**: Khi xóa image, container hoặc build cache bên trong WSL2, file đĩa ảo `ext4.vhdx` trên NTFS **không tự thu nhỏ lại** — dễ dàng chiếm 30–100+ GB dù dữ liệu thực tế chỉ còn vài GB.
-2. **Ngốn RAM & CPU nền (`vmmemWSL` + Electron)**: VM Linux chạy ngầm liên tục ngay cả khi không có container nào đang chạy, cộng thêm giao diện Electron tiêu tốn hàng trăm MB RAM.
-3. **Rác tích tụ âm thầm**: Log container (`json-file`) mặc định không giới hạn kích thước, BuildKit build cache phình không phanh, và khó biết layer nào trong image đang chiếm dung lượng lớn.
-4. **Cài đặt phức tạp trên máy mới**: Developer phải tự bật WSL2, tự viết `.wslconfig`, tự cài Docker Engine trong Linux hoặc cài bộ Docker Desktop nặng nề, rồi cấu hình biến môi trường CLI.
-
-**SlimDock xử lý trực tiếp từng điểm nghẽn này ngay từ thiết kế mặc định.**
+Built with **Tauri 2 (Rust backend + native WebView2)** and **React 19**, SlimDock provisions a minimal **Alpine Linux Micro-VM** (~3.5 MB download, ~45 MB rootfs) with **Auto-Sleep (0% CPU)**, **Sparse VHD + 1-Click `fstrim`**, **Anti-Bloat Engine Hygiene**, and **Zero-to-Docker Auto-Setup** for fresh Windows PCs.
 
 ---
 
-## So sánh nhanh: Docker Desktop vs SlimDock
+## Download
 
-| Tiêu chí | Docker Desktop (Windows) | SlimDock |
+Get the latest Windows x64 installers from [**GitHub Releases**](https://github.com/maiductuan/SlimDock/releases/latest):
+
+| Installer | Size | Best For |
 | :--- | :--- | :--- |
-| **Giao diện & Runtime** | Electron (nhúng Chromium + Node.js) | **Tauri 2** (WebView2 sẵn có của Windows + Rust native) |
-| **Hệ điều hành VM** | LinuxKit (~nhiều GB) | **Alpine Linux minirootfs** (~3.5 MB tải về, ~45 MB rootfs) |
-| **Khi không chạy container** | VM & daemon vẫn chạy nền | **Auto-Sleep (0% CPU)** — tự tắt Micro-VM sau N phút rảnh |
-| **Tự đánh thức khi dùng CLI** | Không cần (luôn chạy) | **Wake-on-Connect** qua Windows Named Pipe Proxy |
-| **Thu hồi đĩa ảo `ext4.vhdx`** | Phải chạy tay `Optimize-VHD` / `diskpart` | **Sparse VHD mặc định + nút 1-Click `fstrim -v /`** |
-| **Giới hạn log & Build Cache** | Cần tự cấu hình `daemon.json` | **Cấu hình sẵn**: log rotation `10m × 3`, BuildKit GC `2GB` |
-| **Giới hạn RAM WSL2** | Chỉnh thủ công `.wslconfig` | **Tự tính 25% RAM host (2–6 GB)** + `autoMemoryReclaim=gradual` |
-| **Máy trắng chưa có WSL2/Docker** | Cài bộ cài lớn | **1-Click Zero-to-Docker Auto-Setup** (WSL2 + VM + CLI + PATH) |
-| **Dùng với WSL2 Ubuntu có sẵn** | Tích hợp WSL Integration | **Attach trực tiếp** vào distro sẵn có, không di dời dữ liệu |
+| **`SlimDock_0.1.0_x64-setup.exe`** (NSIS) | ~2.48 MiB | Standard per-user/system Windows installation |
+| **`SlimDock_0.1.0_x64_en-US.msi`** (MSI) | ~3.39 MiB | Enterprise / MSI deployment |
+
+> Requirements: Windows 10 (64-bit, build `19041`+) or Windows 11 (64-bit) with CPU virtualization (`VT-x` / `AMD-V`) enabled.
 
 ---
 
-## Tính năng nổi bật
+## Why SlimDock?
 
-- **Zero-to-Docker Auto-Setup (Cho máy trắng hoàn toàn)**:
-  - Tự kiểm tra WSL2, `.wslconfig`, Micro-VM và Windows Docker CLI (`docker.exe`, `docker compose`, `docker buildx`, User `PATH`).
-  - Tự xin quyền Administrator (UAC) cài WSL2, phát hiện máy cần reboot và tự nối tiếp quy trình sau khi khởi động lại.
-  - Tự tải `docker.exe`, `docker-compose.exe`, `docker-buildx.exe` bản chính thức và thêm vào `HKCU\Environment\Path` an toàn (dạng `REG_EXPAND_SZ`).
+Traditional Docker Desktop setups on Windows suffer from four compounding bottlenecks:
+
+1. **Runaway `ext4.vhdx` Disk Bloat**: Deleting images, containers, or build caches inside WSL2 frees ext4 blocks inside Linux, but Windows NTFS never shrinks `ext4.vhdx` automatically — leaving 30–100+ GB locked on disk.
+2. **Constant Idle RAM & CPU Drain (`vmmemWSL` + Electron)**: A background Linux VM keeps consuming memory and CPU even with zero running containers, compounded by an Electron/Chromium UI.
+3. **Silent Garbage Accumulation**: Unbounded `json-file` container logs and BuildKit caches grow unchecked, while standard UIs make it hard to spot which image layers cause bloat.
+4. **Painful Clean-Machine Onboarding**: Developers manually enable WSL2, tune `.wslconfig`, install Docker inside Linux or install a multi-GB desktop suite, and configure `PATH`.
+
+**SlimDock solves all four out of the box.**
+
+---
+
+## Docker Desktop vs. SlimDock
+
+| Capability | Docker Desktop (Windows) | SlimDock |
+| :--- | :--- | :--- |
+| **UI Runtime** | Electron (bundled Chromium + Node.js) | **Tauri 2** (OS WebView2 + native Rust) |
+| **VM Base** | LinuxKit (multi-GB) | **Alpine Linux minirootfs** (~3.5 MB download, ~45 MB rootfs) |
+| **When Idle (0 containers)** | VM & daemon keep running | **Auto-Sleep (0% CPU)** — terminates Micro-VM after idle timeout |
+| **CLI Wake-Up** | Always running | **Wake-on-Connect** via Windows Named Pipe Proxy |
+| **VHDX Space Reclaim** | Manual `Optimize-VHD` / `diskpart` | **Sparse VHD by default + 1-Click `fstrim -v /`** |
+| **Log & Cache Hygiene** | Manual `daemon.json` tuning | **Pre-configured**: `10m × 3` log rotation, `2GB` BuildKit GC |
+| **WSL2 Memory Cap** | Manual `.wslconfig` editing | **Auto-calculated 25% host RAM (2–6 GB)** + `autoMemoryReclaim=gradual` |
+| **Fresh Machine Setup** | Heavy installer | **1-Click Zero-to-Docker Auto-Setup** (WSL2 + `.wslconfig` + VM + CLI + `PATH`) |
+| **Existing WSL2 Distro** | WSL Integration | **Direct Attach** to existing Ubuntu/Debian without migrating data |
+
+---
+
+## Key Features
+
+- **Zero-to-Docker Auto-Setup (Fresh Windows PCs)**:
+  - Probes WSL2, `.wslconfig`, Micro-VM, and Windows Docker CLI (`docker.exe`, `docker compose`, `docker buildx`, User `PATH`).
+  - Elevates via UAC once to install WSL2 when absent, detects pending reboots, and automatically resumes setup after reboot.
+  - Downloads official standalone `docker.exe`, `docker-compose.exe`, and `docker-buildx.exe`, updates `HKCU\Environment\Path` safely (`REG_EXPAND_SZ`), and broadcasts `WM_SETTINGCHANGE`.
 - **Auto-Sleep (0% CPU) & Wake-on-Connect**:
-  - Watchdog theo dõi thông minh: chỉ ngủ khi hết thời gian chờ (mặc định 10 phút), không có CLI đang kết nối và **0 container đang chạy**.
-  - Các lệnh đọc dữ liệu hiển thị UI không làm reset đồng hồ nghỉ.
-  - Khi gõ `docker ps` hoặc `docker compose up` từ terminal, Named Pipe Proxy tự động đánh thức Micro-VM và chuyển tiếp kết nối mượt mà.
+  - Idle watchdog checks every 30s and puts the `slimdock` Micro-VM to sleep only when idle time exceeds the threshold (default 10 min), active CLI pipe connections equal `0`, and **0 containers are running**.
+  - Read-only UI polling never resets the idle timer and pauses completely when minimized to the System Tray.
+  - Running `docker ps` or `docker compose up` from any terminal automatically wakes the Micro-VM through the Named Pipe Proxy.
 - **Disk Optimizer & Anti-Bloat Hygiene**:
-  - Trực quan hóa dung lượng thực tế của `ext4.vhdx` so với Images, Containers RW, Volumes, Build Cache và **VHDX Overhead** (phần đĩa ảo phình dư).
-  - Bật/tắt **Sparse VHD** trực tiếp, dọn chọn lọc (containers, dangling/unused images, build cache, volumes) kèm tự động chạy `fstrim -v /` trả dung lượng về NTFS ngay lập tức.
-- **Quản lý Containers, Images, Volumes đầy đủ**:
-  - **Containers**: Gom nhóm theo **Docker Compose project** (Start/Stop/Restart cả app chỉ với 1 click), click badge port để copy `http://localhost:<port>`, xem Logs (tùy chọn 100–500 dòng + Copy), chạy lệnh `Exec`, và xem Inspect JSON.
-  - **Images**: Tìm kiếm, Pull theo dõi tiến trình realtime, Force Remove, và ngăn kéo **Image Details** gồm **Overview** (metadata, container đang dùng, ENV, Labels), **Layers** (biểu đồ kích thước từng layer + lệnh Dockerfile) và **Inspect JSON**.
-  - **System Tray & Khởi động cùng Windows**: Thu nhỏ xuống khay hệ thống (0% tốn giao diện), hỗ trợ khởi động ẩn (`--minimized`) cùng Windows.
+  - Visualizes host `ext4.vhdx` footprint vs. Images, Containers RW, Volumes, Build Cache, and **VHDX Overhead**.
+  - Toggles **Sparse VHD** (`wsl --manage --set-sparse`), performs selective pruning, and triggers `fstrim -v /` with exact before/after NTFS bytes reclaimed.
+- **Complete Container, Compose, Image & Volume Management**:
+  - **Containers**: Automatic **Docker Compose project grouping** (1-click Start/Stop/Restart App), clickable port badges to copy `http://localhost:<port>`, Logs drawer (100–500 lines + Copy), interactive `Exec`, and Inspect JSON.
+  - **Images**: Filter, live Pull progress, Force Remove, and an **Image Details** drawer with **Overview** (metadata, containers using the image, ENV, Labels), **Layers** (proportional size bars highlighting layers `>= 50 MB` + cleaned Dockerfile commands), and **Inspect JSON**.
+  - **System Tray & Startup**: Minimize to tray, quick engine power/trim menu, Light/Dark themes, and optional launch-minimized at Windows startup (`--minimized`).
 
 ---
 
-## Kiến trúc tổng quan
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -70,59 +88,66 @@ flowchart LR
 
 ---
 
-## Bắt đầu nhanh
+## Quick Start
 
-### Cách 1: Cài đặt & chạy trên máy Windows sạch
-1. Mở **SlimDock** (từ bộ cài `.exe` / `.msi` tạo bởi `pnpm tauri build` ở `src-tauri/target/release/bundle/`, hoặc chạy từ nguồn qua `pnpm tauri dev`).
-2. Nếu máy chưa có WSL2, Docker Engine hoặc Docker CLI, hộp thoại **SlimDock Zero-to-Docker Auto-Setup** sẽ tự mở ra:
-   - Bấm **Auto-Install WSL2 (Admin UAC)** nếu chưa bật WSL2 (khởi động lại Windows nếu được yêu cầu).
-   - Bấm **1-Click Auto-Setup Everything** để SlimDock tự tối ưu `.wslconfig`, cài `slimdock` Alpine Micro-VM và cài `docker.exe` + `docker compose` + `docker buildx` vào `PATH`.
-3. Mở một cửa sổ PowerShell/Terminal mới và chạy thử:
+### Option 1: End-User Installer (Clean Windows Machine)
+1. Download and run `SlimDock_0.1.0_x64-setup.exe` (or `.msi`) from [**Releases**](https://github.com/maiductuan/SlimDock/releases/latest).
+2. On first launch, **SlimDock Zero-to-Docker Auto-Setup** opens automatically:
+   - Click **Auto-Install WSL2 (Admin UAC)** if WSL2 is not installed yet (reboot Windows if prompted).
+   - Click **1-Click Auto-Setup Everything** to configure `.wslconfig`, provision the `slimdock` Alpine Micro-VM, and install `docker.exe` + `docker compose` + `docker buildx` into your User `PATH`.
+3. Open a **new** PowerShell/Terminal window and verify:
    ```powershell
    docker version
    docker compose version
    docker run --rm alpine:latest echo "SlimDock Ready!"
    ```
-   *(Để chạy stack của dự án, `cd` vào thư mục chứa `compose.yaml` / `docker-compose.yml` và chạy `docker compose up`.)*
 
-### Cách 2: Build & chạy từ mã nguồn (Development)
-Yêu cầu: **Node.js 20+**, **pnpm**, **Rust toolchain (`cargo` / `rustc`)**, và **Microsoft Visual Studio C++ Build Tools** (WebView2 có sẵn trên Windows 10/11).
+### Option 2: Build from Source (Development)
+Prerequisites: **Node.js 20+**, **pnpm**, **Rust (`cargo` / `rustc`)**, and **Microsoft Visual Studio C++ Build Tools**.
 
 ```powershell
-# 1. Cài đặt dependencies frontend
+# 1. Install frontend dependencies
 pnpm install
 
-# 2. Chạy chế độ dev (Tauri + Vite HMR)
+# 2. Run in development mode (Tauri + Vite HMR)
 pnpm tauri dev
 
-# 3. Kiểm tra unit tests backend Rust (bỏ qua live smoke test nếu không có distro Ubuntu chạy sẵn)
+# 3. Run Rust unit tests (skipping live Ubuntu named-pipe smoke test if unavailable)
 cargo test --manifest-path src-tauri\Cargo.toml -- --skip live_named_pipe
 
-# 4. Build bộ cài release tối ưu dung lượng (LTO + strip)
+# 4. Build optimized release binaries & installers (LTO + strip)
 pnpm tauri build
 ```
 
 ---
 
-## Hệ thống tài liệu
+## Documentation
 
-- [**Hướng dẫn cài đặt & sử dụng (Getting Started)**](docs/getting-started.md) — Chi tiết cài đặt cho máy trắng, gắn vào WSL2 Ubuntu có sẵn, chạy song song Docker Desktop và hướng dẫn từng màn hình.
-- [**Tối ưu Disk & Resource (Disk & Resource Optimization)**](docs/disk-and-resource-optimization.md) — Giải thích 6 nguyên nhân Docker nặng máy/phình đĩa và cơ chế SlimDock xử lý triệt để.
-- [**Kiến trúc kỹ thuật (Architecture)**](docs/architecture.md) — Chi tiết Named Pipe Proxy, vòng đời Alpine Micro-VM, Auto-Sleep Watchdog, đường dẫn file/Registry và build pipeline.
-- [**Xử lý sự cố & FAQ (Troubleshooting)**](docs/troubleshooting.md) — Cách xử lý nhanh các lỗi WSL2, `PATH`, xung đột pipe `docker_engine`, `fstrim` không giảm dung lượng và cách gỡ bỏ sạch.
-
----
-
-## Hỗ trợ nền tảng & Lộ trình
-
-- **Windows 10 (build 19041+) / Windows 11 (WSL2)**: Đã hoàn thiện đầy đủ (`WslBackend` + `bootstrap`).
-- **Linux Native (`/var/run/docker.sock`) & macOS (`Apple Virtualization.framework`)**: Đã tách sẵn interface `RuntimeBackend` trong `src-tauri/src/engine/`, đang ở trạng thái scaffold cho các phiên bản tiếp theo.
+- [**Getting Started & User Guide**](docs/getting-started.md) — Clean-machine Zero-to-Docker, attaching existing WSL2 distros, running alongside Docker Desktop, and UI walkthrough.
+- [**Disk & Resource Optimization**](docs/disk-and-resource-optimization.md) — Deep dive into the 6 causes of Docker bloat on Windows and how SlimDock eliminates each one.
+- [**Technical Architecture**](docs/architecture.md) — Named Pipe Proxy with half-close streaming, Alpine Micro-VM lifecycle, Auto-Sleep Watchdog, Windows filesystem/Registry footprint, and build pipeline.
+- [**Troubleshooting & FAQ**](docs/troubleshooting.md) — Solutions for WSL2 reboot/virtualization errors, `PATH` refresh, `docker_engine` pipe conflicts, non-sparse VHDX, and clean uninstall.
 
 ---
 
-## Giấy phép (License)
+## Platform Support & Roadmap
 
-SlimDock được phát hành mã nguồn mở theo giấy phép **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — xem chi tiết trong [LICENSE](LICENSE) và [NOTICE](NOTICE).
+- **Windows 10 (build 19041+) / Windows 11 (WSL2)**: Fully supported (`WslBackend` + `bootstrap`).
+- **Linux Native (`/var/run/docker.sock`) & macOS (`Apple Virtualization.framework`)**: Abstracted via the `RuntimeBackend` trait in `src-tauri/src/engine/`, scaffolded for upcoming releases.
 
-- Mọi bản phân phối lại, bản chỉnh sửa, đóng gói lại hoặc cung cấp qua dịch vụ mạng đều **bắt buộc giữ nguyên thông báo bản quyền gốc (`maiductuan`)** và **công khai toàn bộ mã nguồn tương ứng dưới cùng giấy phép GNU AGPL-3.0**.
-- Không cho phép sao chép, đổi tên thương hiệu (rebrand) thành phần mềm đóng mã nguồn hoặc phân phối thương mại độc quyền nếu chưa có giấy phép thương mại riêng từ tác giả.
+---
+
+## Contributing & Security
+
+- Contributions are welcome! Read [**CONTRIBUTING.md**](CONTRIBUTING.md) before opening a Pull Request.
+- Track changes in [**CHANGELOG.md**](CHANGELOG.md).
+- To report a security vulnerability privately, see [**SECURITY.md**](SECURITY.md).
+
+---
+
+## License
+
+SlimDock is licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE) for full terms.
+
+- All redistributions, modifications, derivative works, or modified network-accessible deployments **must preserve the original copyright notice (`maiductuan`)** and **disclose full corresponding source code under GNU AGPL-3.0**.
+- Proprietary/closed-source rebranding or commercial redistribution without disclosing source under AGPL-3.0 is prohibited unless a separate commercial license is obtained from the author.

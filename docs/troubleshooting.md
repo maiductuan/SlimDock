@@ -1,44 +1,44 @@
-# Xử lý sự cố & FAQ
+# Troubleshooting & FAQ
 
-Tài liệu này tổng hợp các tình huống thường gặp khi cài đặt hoặc vận hành SlimDock trên Windows WSL2 và cách khắc phục nhanh.
-
----
-
-## 1. Máy báo cần Reboot sau khi bấm Auto-Install WSL2 (`RebootRequired` / `0x80370102`)
-
-**Nguyên nhân:**
-- Khi mới bật tính năng `Microsoft-Windows-Subsystem-Linux` và `VirtualMachinePlatform` lần đầu, Windows bắt buộc khởi động lại để nạp hypervisor/kernel WSL2.
-- Nếu đã reboot mà vẫn báo lỗi `0x80370102`, rất có thể tính năng ảo hóa phần cứng (**Intel VT-x** / **AMD-V / SVM**) đang bị tắt trong BIOS/UEFI.
-
-**Cách xử lý:**
-1. Khởi động lại Windows (nếu chưa reboot) rồi mở lại SlimDock — Setup Wizard sẽ tiếp tục cài Alpine Micro-VM & CLI.
-2. Nếu đã reboot vẫn gặp `0x80370102`, vào BIOS/UEFI bật **Virtualization Technology (VT-x / SVM)**, sau đó mở lại SlimDock và bấm **Re-Check**.
+Common issues and quick fixes when setting up or running SlimDock on Windows WSL2.
 
 ---
 
-## 2. Đã cài Docker CLI xong nhưng terminal báo `'docker' is not recognized`
+## 1. Windows Requires a Reboot After Auto-Installing WSL2 (`RebootRequired` / `0x80370102`)
 
-**Nguyên nhân:**
-- SlimDock đã thêm `%LOCALAPPDATA%\SlimDock\bin` vào `HKCU\Environment\Path` và phát tín hiệu `WM_SETTINGCHANGE`, nhưng các cửa sổ PowerShell / CMD / IDE **đã mở từ trước** vẫn giữ bản sao biến môi trường cũ.
+**Cause:**
+- Enabling `Microsoft-Windows-Subsystem-Linux` and `VirtualMachinePlatform` for the first time requires a Windows restart before the WSL2 hypervisor can boot.
+- If `0x80370102` persists after rebooting, hardware virtualization (**Intel VT-x** or **AMD-V / SVM**) is likely disabled in BIOS/UEFI.
 
-**Cách xử lý:**
-1. Đóng cửa sổ terminal/IDE cũ và mở một cửa sổ PowerShell hoặc CMD **mới**.
-2. Kiểm tra lại bằng lệnh:
+**Fix:**
+1. Restart Windows and reopen SlimDock — the Setup Wizard automatically resumes from where it left off.
+2. If `0x80370102` still appears after rebooting, enable **Virtualization Technology (VT-x / SVM)** in BIOS/UEFI, reopen SlimDock, and click **Re-Check**.
+
+---
+
+## 2. `'docker' is not recognized` After Installing Docker CLI
+
+**Cause:**
+- SlimDock added `%LOCALAPPDATA%\SlimDock\bin` to `HKCU\Environment\Path` and broadcast `WM_SETTINGCHANGE`, but previously opened PowerShell/CMD/IDE terminals still hold a stale copy of `PATH`.
+
+**Fix:**
+1. Close the old terminal/IDE window and open a **new** PowerShell or CMD session.
+2. Verify:
    ```powershell
    where.exe docker
    docker version
    ```
-3. Nếu vẫn không thấy, vào **Engine & VM → Environment & Windows CLI Readiness** kiểm tra badge `docker.exe` và `User PATH`, sau đó bấm **Install / Update Docker CLI**.
+3. If still missing, open **Engine & VM → Environment & Windows CLI Readiness**, check the `docker.exe` and `User PATH` badges, and click **Install / Update Docker CLI**.
 
 ---
 
-## 3. Pipe `\\.\pipe\docker_engine` hiện `STANDBY`
+## 3. `\\.\pipe\docker_engine` Shows `STANDBY`
 
-**Nguyên nhân:**
-- Một ứng dụng khác (thường là **Docker Desktop**) đang giữ quyền mở pipe mặc định `\\.\pipe\docker_engine`, hoặc tùy chọn **Bind default `\\.\pipe\docker_engine` Named Pipe** đang bị tắt trong **Engine & VM**.
+**Cause:**
+- Another runtime (typically **Docker Desktop**) currently owns `\\.\pipe\docker_engine`, or **Bind default `\\.\pipe\docker_engine` Named Pipe** is disabled in **Engine & VM**.
 
-**Cách xử lý:**
-- **Nếu muốn dùng song song với Docker Desktop**: Đặt biến môi trường trong phiên terminal hiện tại để trỏ vào pipe chính của SlimDock:
+**Fix:**
+- **To run alongside Docker Desktop**: Target SlimDock's primary pipe in the current terminal session:
   ```powershell
   # PowerShell
   $env:DOCKER_HOST="npipe:////./pipe/slimdock_engine"
@@ -47,75 +47,74 @@ Tài liệu này tổng hợp các tình huống thường gặp khi cài đặt
   :: CMD
   set DOCKER_HOST=npipe:////./pipe/slimdock_engine
   ```
-- **Nếu muốn SlimDock dùng làm pipe mặc định**: Thoát hoàn toàn Docker Desktop, vào **Engine & VM**, đảm bảo đã tích **Bind default `\\.\pipe\docker_engine` Named Pipe**, lưu cấu hình (nếu có thay đổi) và bấm **Retry `docker_engine` Pipe**.
+- **To let SlimDock own the default pipe**: Quit Docker Desktop completely, ensure **Bind default `\\.\pipe\docker_engine` Named Pipe** is checked in **Engine & VM** (save if changed), and click **Retry `docker_engine` Pipe**.
 
 ---
 
-## 4. Chạy `fstrim` xong nhưng dung lượng file `ext4.vhdx` không giảm
+## 4. `fstrim` Ran Successfully, But `ext4.vhdx` Size Did Not Shrink
 
-**Nguyên nhân:**
-- Distro WSL2 đang ở chế độ **Non-Sparse** (`Sparse VHD: OFF`), nên NTFS chưa tự động trả các block đã trim thành vùng rỗng vật lý (thường gặp trên distro Ubuntu tạo từ bản WSL cũ).
+**Cause:**
+- The WSL2 distro's VHDX is still in **Non-Sparse** mode (`Sparse VHD: OFF`), which prevents NTFS from deallocating trimmed blocks (common on older Ubuntu WSL2 installations).
 
-**Cách xử lý:**
-1. Mở tab **Disk Optimizer**.
-2. Kiểm tra nhãn trạng thái ở góc trên bên phải thẻ **VHDX Footprint**: nếu đang là **Sparse VHD: OFF**, bấm **Enable Sparse (Re-mounts VM)** *(thao tác này tạm dừng distro một nhịp để bật Sparse, nên đóng trước các tiến trình quan trọng đang chạy trong distro đó)*.
-3. Sau khi bật **Sparse VHD: ON**, bấm **Run `fstrim` Only** (hoặc **Prune & Trim Now**) để trả dung lượng thừa về Windows NTFS. *(Nếu dùng distro ngoài như Ubuntu và báo thiếu lệnh `fstrim`, hãy cài `sudo apt-get update && sudo apt-get install -y util-linux` bên trong distro đó.)*
+**Fix:**
+1. Open the **Disk Optimizer** tab.
+2. Check the **Sparse VHD** badge: if it says **Sparse VHD: OFF**, click **Enable Sparse (Re-mounts VM)** *(note: this briefly terminates the target distro to flip the sparse flag, so close active sessions in that distro first)*.
+3. Once **Sparse VHD: ON** is shown, click **Run `fstrim` Only** or **Prune & Trim Now**. *(If attaching an external distro like Ubuntu and `fstrim` is missing, install `sudo apt-get update && sudo apt-get install -y util-linux` inside that distro.)*
 
 ---
 
-## 5. Đã chỉnh Max RAM / CPU trong `.wslconfig` nhưng VM vẫn dùng mức cũ
+## 5. `.wslconfig` RAM / CPU Changes Did Not Take Effect
 
-**Nguyên nhân:**
-- WSL2 chỉ đọc lại file `%USERPROFILE%\.wslconfig` khi toàn bộ máy ảo WSL2 tắt hẳn và khởi động lại.
+**Cause:**
+- WSL2 only reloads `%USERPROFILE%\.wslconfig` after all WSL2 VMs shut down completely.
 
-**Cách xử lý:**
-1. Dừng các container quan trọng nếu cần.
-2. Mở PowerShell và chạy:
+**Fix:**
+1. Stop any active containers if needed.
+2. Run in PowerShell:
    ```powershell
    wsl --shutdown
    ```
-3. Bấm **Start Engine** trên SlimDock để khởi động lại Micro-VM với giới hạn RAM/CPU mới.
+3. Click **Start Engine** in SlimDock to boot with the new resource limits.
 
 ---
 
-## 6. Engine `slimdock` bị timeout khi khởi động
+## 6. `slimdock` Micro-VM Timed Out During Startup
 
-**Nguyên nhân:**
-- `dockerd` hoặc `containerd` bên trong `slimdock` gặp lỗi khởi tạo (VD: cấu hình `daemon.json` không hợp lệ hoặc ổ đĩa đầy). SlimDock sẽ đính kèm 20 dòng cuối của `/var/log/dockerd.log` trong thông báo lỗi.
+**Cause:**
+- `dockerd` or `containerd` inside `slimdock` failed to initialize (e.g., invalid custom `daemon.json` or full disk). SlimDock includes the last 20 lines of `/var/log/dockerd.log` in the error banner.
 
-**Cách xử lý:**
-1. Đọc log trực tiếp bằng PowerShell để xem chi tiết:
+**Fix:**
+1. Inspect full daemon logs via PowerShell:
    ```powershell
    wsl -d slimdock -u root -- tail -n 50 /var/log/dockerd.log
    wsl -d slimdock -u root -- tail -n 50 /var/log/containerd.log
    ```
-2. Nếu VM bị hỏng môi trường, vào **Engine & VM** → bấm **Reinstall VM** để cài mới lại `slimdock` Alpine Micro-VM (lưu ý thao tác Reinstall sẽ tạo mới lại distro `slimdock`).
+2. To reset a broken Micro-VM environment cleanly, go to **Engine & VM** and click **Reinstall VM**.
 
 ---
 
-## 7. Không xóa được Image (`conflict: unable to delete ... image is being used`)
+## 7. Cannot Remove an Image (`image is being used`)
 
-**Nguyên nhân:**
-- Image đó đang được một container (kể cả container đã dừng/Exited) tham chiếu tới.
+**Cause:**
+- A container (including stopped/Exited containers) still references the image.
 
-**Cách xử lý:**
-1. Bấm vào dòng image để mở **Image Details → Overview → Used by Containers** xem chính xác container nào đang giữ image.
-2. Xóa container không còn dùng bên tab **Containers**, hoặc bấm nút **Force Remove** hiện trên thanh báo lỗi ở tab **Images** nếu muốn ép xóa tag/image.
+**Fix:**
+1. Click the image row to open **Image Details → Overview → Used by Containers** to see which container holds it.
+2. Remove the unused container under **Containers**, or click **Force Remove** on the error banner in **Images**.
 
 ---
 
-## 8. Gỡ bỏ sạch SlimDock và thu hồi toàn bộ ổ đĩa
+## 8. Clean Uninstall & Full Disk Recovery
 
-Nếu bạn không dùng SlimDock nữa và muốn dọn sạch mọi dữ liệu:
+To completely remove SlimDock and reclaim all disk space:
 
-1. Thoát SlimDock (click phải biểu tượng tray → **Quit SlimDock**).
-2. Vào **Engine & VM** tắt **Launch SlimDock minimized at Windows startup** (nếu đã bật) trước khi thoát, hoặc xóa giá trị `SlimDock` trong `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-3. Xóa Micro-VM `slimdock` (nếu có) để thu hồi ngay toàn bộ `ext4.vhdx`:
+1. Uncheck **Launch SlimDock minimized at Windows startup** in **Engine & VM** (or delete `SlimDock` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), then right-click the tray icon → **Quit SlimDock**.
+2. Unregister the `slimdock` Micro-VM to immediately delete its `ext4.vhdx`:
    ```powershell
    wsl --unregister slimdock
    ```
-4. Xóa thư mục dữ liệu ứng dụng:
+3. Delete SlimDock's local app data:
    ```powershell
    Remove-Item -Recurse -Force "$env:LOCALAPPDATA\SlimDock"
    ```
-5. *(Tùy chọn)* Gỡ ứng dụng SlimDock khỏi Windows **Settings → Apps → Installed apps** (nếu cài bằng `.exe`/`.msi`), gỡ `%LOCALAPPDATA%\SlimDock\bin` khỏi User `PATH` trong **System Properties → Environment Variables**, xóa plugin trong `%USERPROFILE%\.docker\cli-plugins\` và chỉnh lại/xóa `%USERPROFILE%\.wslconfig` nếu muốn khôi phục mặc định WSL2.
+4. *(Optional)* Uninstall SlimDock from **Windows Settings → Apps → Installed apps** (if installed via `.exe`/`.msi`), remove `%LOCALAPPDATA%\SlimDock\bin` from your User `PATH`, delete `%USERPROFILE%\.docker\cli-plugins\`, and reset `%USERPROFILE%\.wslconfig` if desired.
