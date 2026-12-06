@@ -48,8 +48,10 @@ export const api = {
     invoke<string>("inspect_container", { id }),
   getContainerStats: (id: string) =>
     invoke<ContainerStats>("get_container_stats", { id }),
-  listRunningContainerStats: () =>
-    invoke<Record<string, ContainerStats>>("list_running_container_stats"),
+  listRunningContainerStats: (ids?: string[]) =>
+    invoke<Record<string, ContainerStats>>("list_running_container_stats", {
+      ids,
+    }),
   listImages: () => invoke<ImageSummary[]>("list_images"),
   getImageDetails: (id: string) =>
     invoke<ImageDetails>("get_image_details", { id }),

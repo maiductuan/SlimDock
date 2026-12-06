@@ -94,8 +94,16 @@ export default function App() {
   const [loadedTabs, setLoadedTabs] = useState<Partial<Record<NavTab, boolean>>>(
     {}
   );
+  const loadedTabsRef = useRef<Partial<Record<NavTab, boolean>>>({});
+  loadedTabsRef.current = loadedTabs;
 
-  const refreshInFlightRef = useRef(false);
+  const overviewInFlightRef = useRef(false);
+  const lastOverviewFetchRef = useRef(0);
+  const tabFetchSeqRef = useRef(0);
+  const lastTabFetchRef = useRef<Partial<Record<NavTab, number>>>({});
+  const engineStateRef = useRef<string | undefined>(undefined);
+  engineStateRef.current = overview?.engine_state.state;
+  const prevEngineStateRef = useRef<string | undefined>(undefined);
   const autoWizardPromptedRef = useRef(false);
 
   const refreshEnv = useCallback(async () => {
@@ -127,48 +135,10 @@ export default function App() {
     }
   }, []);
 
-  const refreshTabData = useCallback(async (tab: NavTab, includeDisk = true) => {
-    try {
-      if (tab === "dashboard") {
-        if (includeDisk) {
-          setDisk(await api.getDiskOverview());
-        }
-      } else if (tab === "containers") {
-        setContainers(await api.listContainers());
-      } else if (tab === "images") {
-        setImages(await api.listImages());
-      } else if (tab === "volumes") {
-        setVolumes(await api.listVolumes());
-      } else if (tab === "networks") {
-        const [nets, ctrs] = await Promise.all([
-          api.listNetworks(),
-          api.listContainers(),
-        ]);
-        setNetworks(nets);
-        setContainers(ctrs);
-      } else if (tab === "disk") {
-        if (includeDisk) {
-          setDisk(await api.getDiskOverview());
-        }
-      }
-      setLoadedTabs((prev) => ({ ...prev, [tab]: true }));
-    } catch (e) {
-      setBannerErr(String(e));
-    }
-  }, []);
-
-  const refreshAll = useCallback(
-    async (
-      includeDisk = true,
-      forceConfig = false,
-      showLoading = false
-    ) => {
-      if (refreshInFlightRef.current) return;
-      refreshInFlightRef.current = true;
-      const targetTab = activeTabRef.current;
-      if (showLoading) {
-        setLoadingTab(targetTab);
-      }
+  const refreshOverview = useCallback(
+    async (forceConfig = false): Promise<OverviewInfo | null> => {
+      if (overviewInFlightRef.current) return null;
+      overviewInFlightRef.current = true;
       try {
         const [ov, pxy, cfg] = await Promise.all([
           api.getOverview(),
@@ -178,26 +148,86 @@ export default function App() {
             : Promise.resolve(appConfigRef.current),
         ]);
         setOverview(ov);
+        engineStateRef.current = ov.engine_state.state;
         setProxyStatus(pxy);
         if (cfg) {
           setAppConfig(cfg);
         }
-
-        if (ov.engine_state.state === "Running") {
-          await refreshTabData(targetTab, includeDisk);
-        } else {
-          setLoadedTabs((prev) => ({ ...prev, [targetTab]: true }));
-        }
+        lastOverviewFetchRef.current = Date.now();
         setBannerErr(null);
+        return ov;
       } catch (e) {
         setBannerErr(String(e));
+        return null;
       } finally {
         setInitialLoaded(true);
-        setLoadingTab(null);
-        refreshInFlightRef.current = false;
+        overviewInFlightRef.current = false;
       }
     },
-    [refreshTabData]
+    []
+  );
+
+  const refreshTabData = useCallback(
+    async (tab: NavTab, includeDisk = true, showLoading = false) => {
+      const seq = ++tabFetchSeqRef.current;
+      if (showLoading) {
+        setLoadingTab(tab);
+      }
+      try {
+        if (engineStateRef.current && engineStateRef.current !== "Running") {
+          setLoadedTabs((prev) => ({ ...prev, [tab]: true }));
+          return;
+        }
+        if (tab === "dashboard" || tab === "disk") {
+          if (includeDisk) {
+            setDisk(await api.getDiskOverview());
+          }
+        } else if (tab === "containers") {
+          setContainers(await api.listContainers());
+        } else if (tab === "images") {
+          setImages(await api.listImages());
+        } else if (tab === "volumes") {
+          setVolumes(await api.listVolumes());
+        } else if (tab === "networks") {
+          const [nets, ctrs] = await Promise.all([
+            api.listNetworks(),
+            api.listContainers(),
+          ]);
+          setNetworks(nets);
+          setContainers(ctrs);
+        }
+        lastTabFetchRef.current[tab] = Date.now();
+        setLoadedTabs((prev) => ({ ...prev, [tab]: true }));
+        setBannerErr(null);
+      } catch (e) {
+        if (!engineStateRef.current || engineStateRef.current === "Running") {
+          setBannerErr(String(e));
+        }
+      } finally {
+        if (tabFetchSeqRef.current === seq) {
+          setLoadingTab(null);
+        }
+      }
+    },
+    []
+  );
+
+  const refreshAll = useCallback(
+    async (
+      includeDisk = true,
+      forceConfig = false,
+      showLoading = false
+    ) => {
+      const targetTab = activeTabRef.current;
+      const ov = await refreshOverview(forceConfig);
+      if (ov && ov.engine_state.state === "Running") {
+        await refreshTabData(targetTab, includeDisk, showLoading);
+      } else {
+        setLoadedTabs((prev) => ({ ...prev, [targetTab]: true }));
+        setLoadingTab(null);
+      }
+    },
+    [refreshOverview, refreshTabData]
   );
 
   // Initial environment readiness check (prompts SetupWizard only when VM/WSL2 setup is needed, never for optional CLI)
@@ -223,33 +253,92 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [handleCheckUpdates]);
 
-  // Initial load + load data whenever user switches tabs
+  // Initial load + non-blocking per-tab load with 15s freshness cache
   useEffect(() => {
-    refreshAll(true, false, true);
-  }, [activeTab, refreshAll]);
+    const currentState = engineStateRef.current;
+    if (!currentState) {
+      refreshAll(true, false, true);
+      return;
+    }
 
-  // Visibility-aware adaptive poll: 5s when Running, 15s when Sleeping/Stopped, paused when hidden in tray
+    if (Date.now() - lastOverviewFetchRef.current > 15000) {
+      refreshOverview(false);
+    }
+
+    if (currentState !== "Running") {
+      setLoadedTabs((prev) =>
+        prev[activeTab] ? prev : { ...prev, [activeTab]: true }
+      );
+      setLoadingTab(null);
+      return;
+    }
+
+    const isStale =
+      !loadedTabsRef.current[activeTab] ||
+      Date.now() - (lastTabFetchRef.current[activeTab] ?? 0) > 15000;
+    if (isStale) {
+      refreshTabData(activeTab, true, true);
+    } else {
+      setLoadingTab(null);
+    }
+  }, [activeTab, refreshAll, refreshOverview, refreshTabData]);
+
+  // Refresh active tab automatically if engine transitions into Running
   const engineStateTag = overview?.engine_state.state;
   useEffect(() => {
-    const intervalMs = engineStateTag === "Running" ? 5000 : 15000;
-    const timer = setInterval(() => {
+    const prev = prevEngineStateRef.current;
+    prevEngineStateRef.current = engineStateTag;
+    if (prev && prev !== "Running" && engineStateTag === "Running") {
+      refreshTabData(activeTabRef.current, true, true);
+    }
+  }, [engineStateTag, refreshTabData]);
+
+  // Calm, visibility-aware polling:
+  // - Overview: 15s on dashboard/containers when Running, 30s otherwise
+  // - Containers list: 10s only when actively viewing Containers & Running
+  // - Static tabs (Images/Volumes/Networks/Disk/Settings): never auto-polled in background
+  useEffect(() => {
+    const overviewMs =
+      engineStateTag === "Running" &&
+      (activeTab === "dashboard" || activeTab === "containers")
+        ? 15000
+        : 30000;
+
+    const overviewTimer = setInterval(() => {
       if (!document.hidden) {
-        refreshAll(false);
+        refreshOverview(false);
       }
-    }, intervalMs);
+    }, overviewMs);
+
+    const containersTimer =
+      activeTab === "containers" && engineStateTag === "Running"
+        ? setInterval(() => {
+            if (!document.hidden) {
+              refreshTabData("containers", false, false);
+            }
+          }, 10000)
+        : null;
 
     const onVisibility = () => {
-      if (!document.hidden) {
-        refreshAll(false);
+      if (document.hidden) return;
+      if (Date.now() - lastOverviewFetchRef.current > 10000) {
+        refreshOverview(false);
+      }
+      if (
+        engineStateRef.current === "Running" &&
+        Date.now() - (lastTabFetchRef.current[activeTabRef.current] ?? 0) > 15000
+      ) {
+        refreshTabData(activeTabRef.current, false, false);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
-      clearInterval(timer);
+      clearInterval(overviewTimer);
+      if (containersTimer) clearInterval(containersTimer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [engineStateTag, refreshAll]);
+  }, [activeTab, engineStateTag, refreshOverview, refreshTabData]);
 
   useEffect(() => {
     const unlistenSetup = listen<SetupProgress>("setup-progress", (ev) => {

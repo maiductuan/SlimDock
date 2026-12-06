@@ -74,6 +74,7 @@ pub struct AppState {
     pub active_connections: AtomicU64,
     pub docker_client: RwLock<Option<Docker>>,
     pub cached_docker_version: RwLock<Option<(Option<String>, Option<String>)>>,
+    pub cached_counts: RwLock<Option<(Option<usize>, Option<usize>, u64)>>,
     pub minimize_to_tray: AtomicBool,
     pub distro_has_socat: RwLock<HashMap<String, bool>>,
 }
@@ -92,6 +93,7 @@ impl AppState {
             active_connections: AtomicU64::new(0),
             docker_client: RwLock::new(None),
             cached_docker_version: RwLock::new(None),
+            cached_counts: RwLock::new(None),
             minimize_to_tray: AtomicBool::new(minimize),
             distro_has_socat: RwLock::new(HashMap::new()),
         })
@@ -116,6 +118,7 @@ impl AppState {
     pub async fn reset_docker_client(&self) {
         *self.docker_client.write().await = None;
         *self.cached_docker_version.write().await = None;
+        *self.cached_counts.write().await = None;
     }
 
     pub async fn invalidate_distro_socat(&self, distro: &str) {
@@ -197,7 +200,7 @@ impl AppState {
     }
 }
 
-fn now_epoch_secs() -> u64 {
+pub fn now_epoch_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

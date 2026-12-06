@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Check,
@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { api, formatBytes, formatTimeAgo } from "../api";
+import { Pagination } from "../components/Pagination";
 import type { ContainerStats, ContainerSummary } from "../types";
 
 interface ContainersProps {
@@ -52,6 +53,27 @@ export function Containers({
 
   const [statsMap, setStatsMap] = useState<Record<string, ContainerStats>>({});
   const [statsLoading, setStatsLoading] = useState(false);
+  const [liveStatsEnabled, setLiveStatsEnabled] = useState(() => {
+    try {
+      return localStorage.getItem("slimdock.liveStats") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const statsInFlightRef = useRef(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
+  const [expandedFullGroups, setExpandedFullGroups] = useState<
+    Record<string, boolean>
+  >({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("slimdock.liveStats", String(liveStatsEnabled));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [liveStatsEnabled]);
 
   const [selected, setSelected] = useState<ContainerSummary | null>(null);
   const [drawerTab, setDrawerTab] = useState<
@@ -66,63 +88,6 @@ export function Containers({
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [copiedPort, setCopiedPort] = useState<string | null>(null);
-
-  const runningIdsKey = useMemo(
-    () =>
-      containers
-        .filter((c) => c.state === "running")
-        .map((c) => c.id)
-        .sort()
-        .join(","),
-    [containers]
-  );
-
-  useEffect(() => {
-    if (!runningIdsKey) {
-      setStatsMap({});
-      return;
-    }
-    let cancelled = false;
-    async function pullStats() {
-      setStatsLoading(true);
-      try {
-        const res = await api.listRunningContainerStats();
-        if (!cancelled) {
-          setStatsMap(res);
-        }
-      } catch {
-        // Ignore transient stats errors while daemon warms up
-      } finally {
-        if (!cancelled) {
-          setStatsLoading(false);
-        }
-      }
-    }
-    pullStats();
-    const timer = setInterval(() => {
-      if (!document.hidden) {
-        pullStats();
-      }
-    }, 8000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [runningIdsKey]);
-
-  function copyPortUrl(port: string) {
-    const cleanPort = port.split(":")[0];
-    navigator.clipboard.writeText(`http://localhost:${cleanPort}`);
-    setCopiedPort(port);
-    setTimeout(() => setCopiedPort(null), 1200);
-  }
-
-  function handleCopyLogs() {
-    if (!logsText) return;
-    navigator.clipboard.writeText(logsText);
-    setCopiedLogs(true);
-    setTimeout(() => setCopiedLogs(false), 1200);
-  }
 
   const filtered = useMemo(() => {
     return containers.filter((c) => {
@@ -140,6 +105,24 @@ export function Containers({
       return true;
     });
   }, [containers, filter, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, filter, groupCompose]);
+
+  function copyPortUrl(port: string) {
+    const cleanPort = port.split(":")[0];
+    navigator.clipboard.writeText(`http://localhost:${cleanPort}`);
+    setCopiedPort(port);
+    setTimeout(() => setCopiedPort(null), 1200);
+  }
+
+  function handleCopyLogs() {
+    if (!logsText) return;
+    navigator.clipboard.writeText(logsText);
+    setCopiedLogs(true);
+    setTimeout(() => setCopiedLogs(false), 1200);
+  }
 
   const grouped: ContainerGroup[] = useMemo(() => {
     if (!groupCompose) {
@@ -171,6 +154,95 @@ export function Containers({
     }
     return Array.from(map.values());
   }, [filtered, groupCompose]);
+
+  const totalPagedItems = groupCompose ? grouped.length : filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalPagedItems / pageSize));
+  const safePage = Math.min(page, totalPages);
+
+  const paginatedGroups: ContainerGroup[] = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    if (groupCompose) {
+      return grouped.slice(start, start + pageSize);
+    }
+    const flatSlice = filtered.slice(start, start + pageSize);
+    if (flatSlice.length === 0) return [];
+    return [
+      {
+        key: "__all__",
+        label: "All Containers",
+        composeProject: null,
+        items: flatSlice,
+      },
+    ];
+  }, [groupCompose, grouped, filtered, safePage, pageSize]);
+
+  const visibleRunningIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const group of paginatedGroups) {
+      for (const c of group.items) {
+        if (c.state === "running") {
+          ids.push(c.id);
+          if (ids.length >= 25) return ids;
+        }
+      }
+    }
+    return ids;
+  }, [paginatedGroups]);
+
+  const visibleRunningIdsKey = useMemo(
+    () => visibleRunningIds.join(","),
+    [visibleRunningIds]
+  );
+
+  useEffect(() => {
+    if (!liveStatsEnabled) {
+      setStatsMap({});
+      setStatsLoading(false);
+      return;
+    }
+    if (!visibleRunningIdsKey) {
+      setStatsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const ids = visibleRunningIdsKey.split(",").filter(Boolean);
+
+    async function pullStats() {
+      if (document.hidden || statsInFlightRef.current || ids.length === 0) {
+        return;
+      }
+      statsInFlightRef.current = true;
+      setStatsLoading(true);
+      try {
+        const res = await api.listRunningContainerStats(ids);
+        if (!cancelled) {
+          setStatsMap((prev) => ({ ...prev, ...res }));
+        }
+      } catch {
+        // Ignore transient stats errors while daemon warms up
+      } finally {
+        statsInFlightRef.current = false;
+        if (!cancelled) {
+          setStatsLoading(false);
+        }
+      }
+    }
+
+    pullStats();
+    const timer = setInterval(pullStats, 12000);
+    const onVisibility = () => {
+      if (!document.hidden) {
+        pullStats();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [liveStatsEnabled, visibleRunningIdsKey]);
 
   const anyExpanded = useMemo(() => {
     return grouped.some((g) => Boolean(expandedGroups[g.key]));
@@ -337,6 +409,19 @@ export function Containers({
           )}
 
           <button
+            onClick={() => setLiveStatsEnabled((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border transition-colors ${
+              liveStatsEnabled
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/10 dark:border-emerald-500/30 dark:text-emerald-300"
+                : "bg-white border-slate-200 text-slate-600 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-400"
+            }`}
+            title="Toggle live CPU & RAM badges for visible containers"
+          >
+            <Activity className="w-3.5 h-3.5" />
+            Live Stats
+          </button>
+
+          <button
             onClick={() => setGroupCompose((v) => !v)}
             className={`px-2.5 py-1.5 rounded-lg text-xs border transition-colors ${
               groupCompose
@@ -382,7 +467,12 @@ export function Containers({
         </div>
       ) : (
         <div className="space-y-3">
-        {grouped.map((group) => {
+        {paginatedGroups.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white dark:border-zinc-800/90 dark:bg-zinc-900/40 p-6 text-center text-xs text-slate-500 dark:text-zinc-500">
+            No matching containers.
+          </div>
+        ) : (
+          paginatedGroups.map((group) => {
           const isExpanded =
             !groupCompose ||
             Boolean(search.trim()) ||
@@ -394,6 +484,26 @@ export function Containers({
           const totalCount = group.items.length;
           const isGroupBusy =
             group.composeProject !== null && busyGroup === group.composeProject;
+
+          let groupCpu = 0;
+          let groupMemBytes = 0;
+          let groupMemLimit = 0;
+          let groupStatsCount = 0;
+          for (const c of group.items) {
+            if (c.state === "running") {
+              const st = statsMap[c.id];
+              if (st) {
+                groupCpu += st.cpu_percent;
+                groupMemBytes += st.mem_usage_bytes;
+                if (st.mem_limit_bytes > groupMemLimit) {
+                  groupMemLimit = st.mem_limit_bytes;
+                }
+                groupStatsCount += 1;
+              }
+            }
+          }
+          const groupMemPct =
+            groupMemLimit > 0 ? (groupMemBytes / groupMemLimit) * 100 : null;
 
           const groupPorts = Array.from(
             new Set(
@@ -412,6 +522,13 @@ export function Containers({
               ? "bg-amber-500 dark:bg-amber-400"
               : "bg-slate-300 dark:bg-zinc-600";
 
+          const showAllInGroup =
+            !groupCompose || Boolean(expandedFullGroups[group.key]);
+          const displayedItems =
+            showAllInGroup || group.items.length <= 25
+              ? group.items
+              : group.items.slice(0, 25);
+
           return (
             <div
               key={group.key}
@@ -422,7 +539,7 @@ export function Containers({
                   onClick={() => toggleGroup(group.key)}
                   className="cursor-pointer px-4 py-3 bg-slate-50/90 hover:bg-slate-100/80 dark:bg-zinc-900/80 dark:hover:bg-zinc-900 flex flex-wrap items-center justify-between gap-3 select-none transition-colors"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2.5 flex-wrap min-w-0">
                     {isExpanded ? (
                       <ChevronDown className="w-4 h-4 text-slate-400 dark:text-zinc-500 shrink-0" />
                     ) : (
@@ -457,6 +574,32 @@ export function Containers({
                         +{groupPorts.length - 4}
                       </span>
                     )}
+
+                    {liveStatsEnabled &&
+                      runningCount > 0 &&
+                      (groupStatsCount > 0 ? (
+                        <span
+                          title={`App total across ${groupStatsCount}/${runningCount} running container${
+                            runningCount === 1 ? "" : "s"
+                          }`}
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-mono text-[11px] ${
+                            groupCpu >= 80 || (groupMemPct ?? 0) >= 80
+                              ? "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/10 dark:border-amber-500/25 dark:text-amber-300"
+                              : "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-500/10 dark:border-emerald-500/25 dark:text-emerald-300"
+                          }`}
+                        >
+                          <Activity className="w-3 h-3 shrink-0" />
+                          <span>
+                            Total {groupCpu.toFixed(1)}% CPU ·{" "}
+                            {formatBytes(groupMemBytes)}
+                            {groupMemPct !== null
+                              ? ` (${groupMemPct.toFixed(1)}%)`
+                              : ""}
+                          </span>
+                        </span>
+                      ) : statsLoading ? (
+                        <span className="h-5 w-28 rounded-md bg-slate-200 dark:bg-zinc-800 animate-pulse inline-block" />
+                      ) : null)}
                   </div>
 
                   {group.composeProject && (
@@ -526,7 +669,7 @@ export function Containers({
                       No matching containers.
                     </div>
                   ) : (
-                    group.items.map((c) => {
+                    displayedItems.map((c) => {
                       const isRunning = c.state === "running";
                       const isBusy = busyId === c.id;
                       const uniquePorts = Array.from(
@@ -670,12 +813,49 @@ export function Containers({
                       );
                     })
                   )}
+                  {groupCompose &&
+                    !showAllInGroup &&
+                    group.items.length > 25 && (
+                      <div className="px-4 py-2 bg-slate-50/70 dark:bg-zinc-900/50 flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                        <span>
+                          Showing 25 of {group.items.length} containers in{" "}
+                          {group.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedFullGroups((prev) => ({
+                              ...prev,
+                              [group.key]: true,
+                            }))
+                          }
+                          className="font-medium text-emerald-600 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
+                        >
+                          Show all {group.items.length}
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
             </div>
           );
-        })}
+        })
+        )}
         </div>
+      )}
+
+      {!loading && (
+        <Pagination
+          page={safePage}
+          pageSize={pageSize}
+          totalItems={totalPagedItems}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          itemLabel={groupCompose ? "apps / groups" : "containers"}
+        />
       )}
 
       {selected && (

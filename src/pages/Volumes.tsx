@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { api, formatBytes, formatTimeAgo } from "../api";
+import { Pagination } from "../components/Pagination";
 import type {
   VolumeDetails,
   VolumeExportResult,
@@ -70,6 +71,8 @@ export function Volumes({
     null
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
 
   useEffect(() => {
     if (!selected) return;
@@ -92,6 +95,17 @@ export function Volumes({
         v.mountpoint.toLowerCase().includes(q)
     );
   }, [volumes, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredVolumes.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedVolumes = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredVolumes.slice(start, start + pageSize);
+  }, [filteredVolumes, safePage, pageSize]);
 
   function copyValue(key: string, value: string) {
     navigator.clipboard.writeText(value);
@@ -325,7 +339,7 @@ export function Volumes({
                 </td>
               </tr>
             ) : (
-              filteredVolumes.map((v) => (
+              paginatedVolumes.map((v) => (
                 <tr
                   key={v.name}
                   onClick={() => openDrawer(v, "overview")}
@@ -381,6 +395,20 @@ export function Volumes({
           </tbody>
         </table>
       </div>
+
+      {!loading && (
+        <Pagination
+          page={safePage}
+          pageSize={pageSize}
+          totalItems={filteredVolumes.length}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          itemLabel="volumes"
+        />
+      )}
 
       {selected && (
         <div

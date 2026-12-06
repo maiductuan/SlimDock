@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { Pagination } from "../components/Pagination";
 import type {
   ContainerSummary,
   NetworkDetails,
@@ -69,6 +70,8 @@ export function Networks({
   const [connectTargetId, setConnectTargetId] = useState("");
   const [attachBusy, setAttachBusy] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
 
   useEffect(() => {
     if (!selected) return;
@@ -92,6 +95,17 @@ export function Networks({
         n.short_id.toLowerCase().includes(q)
     );
   }, [networks, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredNetworks.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedNetworks = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredNetworks.slice(start, start + pageSize);
+  }, [filteredNetworks, safePage, pageSize]);
 
   const availableContainersToConnect = useMemo(() => {
     if (!details) return containers;
@@ -441,7 +455,7 @@ export function Networks({
                 </td>
               </tr>
             ) : (
-              filteredNetworks.map((n) => (
+              paginatedNetworks.map((n) => (
                 <tr
                   key={n.id}
                   onClick={() => openDrawer(n, "overview")}
@@ -517,6 +531,20 @@ export function Networks({
           </tbody>
         </table>
       </div>
+
+      {!loading && (
+        <Pagination
+          page={safePage}
+          pageSize={pageSize}
+          totalItems={filteredNetworks.length}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          itemLabel="networks"
+        />
+      )}
 
       {selected && (
         <div

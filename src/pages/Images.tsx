@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api, formatBytes, formatTimeAgo } from "../api";
+import { Pagination } from "../components/Pagination";
 import type { ImageDetails, ImageSummary, PullProgressEvent } from "../types";
 
 interface ImagesProps {
@@ -58,6 +59,8 @@ export function Images({
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [drawerErr, setDrawerErr] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
 
   useEffect(() => {
     if (!selected) return;
@@ -79,6 +82,17 @@ export function Images({
         img.short_id.toLowerCase().includes(q)
     );
   }, [images, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredImages.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedImages = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredImages.slice(start, start + pageSize);
+  }, [filteredImages, safePage, pageSize]);
 
   function copyValue(key: string, value: string) {
     navigator.clipboard.writeText(value);
@@ -264,7 +278,7 @@ export function Images({
                 </td>
               </tr>
             ) : (
-              filteredImages.map((img) => {
+              paginatedImages.map((img) => {
                 const displayTag =
                   img.repo_tags.length > 0
                     ? img.repo_tags.join(", ")
@@ -319,6 +333,20 @@ export function Images({
           </tbody>
         </table>
       </div>
+
+      {!loading && (
+        <Pagination
+          page={safePage}
+          pageSize={pageSize}
+          totalItems={filteredImages.length}
+          onPageChange={setPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          itemLabel="images"
+        />
+      )}
 
       {selected && (
         <div

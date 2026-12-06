@@ -165,6 +165,24 @@ pub struct PullProgressEvent {
     pub detail: Option<String>,
 }
 
+const OVERVIEW_COUNTS_CACHE_TTL_SECS: u64 = 30;
+const MAX_STATS_CONTAINERS: usize = 25;
+
+async fn update_cached_counts(
+    state: &AppState,
+    volumes_count: Option<usize>,
+    networks_count: Option<usize>,
+) {
+    let mut guard = state.cached_counts.write().await;
+    let prev_vol = guard.as_ref().and_then(|(v, _, _)| *v);
+    let prev_net = guard.as_ref().and_then(|(_, n, _)| *n);
+    *guard = Some((
+        volumes_count.or(prev_vol),
+        networks_count.or(prev_net),
+        crate::proxy::now_epoch_secs(),
+    ));
+}
+
 #[tauri::command]
 pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInfo, String> {
     let cfg = state.config.read().await.clone();
@@ -175,18 +193,39 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
         if let Ok(docker) = state.docker().await {
             let cached_ver = state.cached_docker_version.read().await.clone();
             if let Some((docker_version, api_version)) = cached_ver {
-                let (info_res, vol_res, net_res) = tokio::join!(
-                    docker.info(),
-                    docker.list_volumes(None::<ListVolumesOptions<String>>),
-                    docker.list_networks(None::<ListNetworksOptions<String>>)
-                );
-                if let Ok(info) = info_res {
-                    let volumes_count = vol_res
+                let fresh_counts = {
+                    let guard = state.cached_counts.read().await;
+                    guard.as_ref().and_then(|(vc, nc, ts)| {
+                        if crate::proxy::now_epoch_secs().saturating_sub(*ts)
+                            < OVERVIEW_COUNTS_CACHE_TTL_SECS
+                        {
+                            vc.zip(*nc)
+                        } else {
+                            None
+                        }
+                    })
+                };
+
+                let (info_res, counts_res) = if let Some((vc, nc)) = fresh_counts {
+                    (docker.info().await, Some((vc, nc)))
+                } else {
+                    let (i_res, v_res, n_res) = tokio::join!(
+                        docker.info(),
+                        docker.list_volumes(None::<ListVolumesOptions<String>>),
+                        docker.list_networks(None::<ListNetworksOptions<String>>)
+                    );
+                    let vc = v_res
                         .ok()
                         .and_then(|v| v.volumes)
                         .map(|v| v.len())
                         .unwrap_or(0);
-                    let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
+                    let nc = n_res.ok().map(|n| n.len()).unwrap_or(0);
+                    update_cached_counts(&state, Some(vc), Some(nc)).await;
+                    (i_res, Some((vc, nc)))
+                };
+
+                if let Ok(info) = info_res {
+                    let (volumes_count, networks_count) = counts_res.unwrap_or((0, 0));
                     return Ok(OverviewInfo {
                         app_version: env!("CARGO_PKG_VERSION").to_string(),
                         platform: current_platform().to_string(),
@@ -225,6 +264,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .map(|v| v.len())
                         .unwrap_or(0);
                     let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
+                    update_cached_counts(&state, Some(volumes_count), Some(networks_count)).await;
                     return Ok(OverviewInfo {
                         app_version: env!("CARGO_PKG_VERSION").to_string(),
                         platform: current_platform().to_string(),
@@ -296,6 +336,7 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
         .map(|v| v.len())
         .unwrap_or(0);
     let networks_count = net_res.ok().map(|n| n.len()).unwrap_or(0);
+    update_cached_counts(&state, Some(volumes_count), Some(networks_count)).await;
 
     Ok(OverviewInfo {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -726,23 +767,44 @@ pub async fn get_container_stats(
 #[tauri::command]
 pub async fn list_running_container_stats(
     state: State<'_, Arc<AppState>>,
+    ids: Option<Vec<String>>,
 ) -> Result<HashMap<String, ContainerStatsDto>, String> {
     let docker = state.docker().await?;
-    let mut filters = HashMap::new();
-    filters.insert("status".to_string(), vec!["running".to_string()]);
-    let running = docker
-        .list_containers(Some(ListContainersOptions {
-            all: false,
-            filters,
-            ..Default::default()
-        }))
-        .await
-        .map_err(|e| format!("Failed to list running containers: {e}"))?;
 
-    let tasks = running.into_iter().filter_map(|c| {
-        let id = c.id?;
+    let target_ids: Vec<String> = match ids {
+        Some(list) => {
+            let mut seen = std::collections::HashSet::new();
+            list.into_iter()
+                .filter(|id| !id.trim().is_empty() && seen.insert(id.clone()))
+                .take(MAX_STATS_CONTAINERS)
+                .collect()
+        }
+        None => {
+            let mut filters = HashMap::new();
+            filters.insert("status".to_string(), vec!["running".to_string()]);
+            let running = docker
+                .list_containers(Some(ListContainersOptions {
+                    all: false,
+                    filters,
+                    ..Default::default()
+                }))
+                .await
+                .map_err(|e| format!("Failed to list running containers: {e}"))?;
+            running
+                .into_iter()
+                .filter_map(|c| c.id)
+                .take(MAX_STATS_CONTAINERS)
+                .collect()
+        }
+    };
+
+    if target_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let tasks = target_ids.into_iter().map(|id| {
         let d = docker.clone();
-        Some(async move {
+        async move {
             let fut = async {
                 let mut stream = d.stats(
                     &id,
@@ -759,7 +821,7 @@ pub async fn list_running_container_stats(
             tokio::time::timeout(std::time::Duration::from_secs(5), fut)
                 .await
                 .unwrap_or(None)
-        })
+        }
     });
 
     let results = join_all(tasks).await;
@@ -1024,38 +1086,26 @@ pub async fn remove_image(
 #[tauri::command]
 pub async fn list_volumes(state: State<'_, Arc<AppState>>) -> Result<Vec<VolumeSummaryDto>, String> {
     let docker = state.docker().await?;
-    let (vol_res, df_res) = tokio::join!(
-        docker.list_volumes(None::<ListVolumesOptions<String>>),
-        docker.df()
-    );
-    let res = vol_res.map_err(|e| format!("Failed to list volumes: {e}"))?;
-
-    let mut df_map: HashMap<String, (i64, i64)> = HashMap::new();
-    if let Ok(df) = df_res {
-        for v in df.volumes.unwrap_or_default() {
-            if let Some(u) = v.usage_data {
-                df_map.insert(v.name, (u.size, u.ref_count));
-            }
-        }
-    }
+    let res = docker
+        .list_volumes(None::<ListVolumesOptions<String>>)
+        .await
+        .map_err(|e| format!("Failed to list volumes: {e}"))?;
 
     let vols = res.volumes.unwrap_or_default();
+    update_cached_counts(&state, Some(vols.len()), None).await;
     Ok(vols
         .into_iter()
         .map(|v| {
-            let df_entry = df_map.get(&v.name).copied();
             let size_bytes = v
                 .usage_data
                 .as_ref()
                 .map(|u| u.size)
-                .filter(|&s| s >= 0)
-                .or_else(|| df_entry.map(|(s, _)| s));
+                .filter(|&s| s >= 0);
             let ref_count = v
                 .usage_data
                 .as_ref()
                 .map(|u| u.ref_count)
-                .filter(|&r| r >= 0)
-                .or_else(|| df_entry.map(|(_, r)| r));
+                .filter(|&r| r >= 0);
             VolumeSummaryDto {
                 name: v.name,
                 driver: v.driver,
@@ -1338,6 +1388,7 @@ pub async fn list_networks(
         })
         .collect();
     out.sort_by(|a, b| a.is_system.cmp(&b.is_system).then_with(|| a.name.cmp(&b.name)));
+    update_cached_counts(&state, None, Some(out.len())).await;
     Ok(out)
 }
 
