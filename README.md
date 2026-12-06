@@ -11,15 +11,60 @@ Built with **Tauri 2 (Rust backend + native WebView)** and **React 19**, SlimDoc
 
 ---
 
-## Download
+## Download & Quick Setup (`v0.2.0`)
 
-Get installers for **Windows**, **macOS**, and **Linux** from [**GitHub Releases**](https://github.com/maiductuan/SlimDock/releases/latest):
+Browse all assets on [**GitHub Releases (`v0.2.0`)**](https://github.com/maiductuan/SlimDock/releases/tag/v0.2.0) ([Latest Release](https://github.com/maiductuan/SlimDock/releases/latest)):
 
-| Platform | Runtime Backend | Installer Formats |
+| Platform | Runtime Backend | Direct Installer Downloads |
 | :--- | :--- | :--- |
-| **Windows 10/11 (x64)** | WSL2 Alpine Micro-VM (~45 MB) or Existing WSL2 Distro | `.exe` (NSIS ~2.48 MiB), `.msi` (~3.39 MiB) |
-| **macOS (Apple Silicon & Intel)** | Apple `Virtualization.framework` (`vz` + `virtiofs` + Rosetta) via Lima | `.dmg` (`aarch64` & `x86_64`) |
-| **Linux (x64)** | Native Docker Engine (`/var/run/docker.sock` / rootless + systemd socket sleep) | `.deb`, `.AppImage` |
+| **Windows 10/11 (x64)** | WSL2 Alpine Micro-VM (~45 MB) or Existing WSL2 Distro | [**`.exe` (NSIS Setup, 2.47 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_x64-setup.exe) · [**`.msi` (3.36 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_x64_en-US.msi) |
+| **macOS (Apple Silicon)** | Apple `Virtualization.framework` (`vz` + `virtiofs` + Rosetta) | [**`aarch64.dmg` (2.41 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_aarch64.dmg) · [`.app.tar.gz` (2.4 MB)](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_aarch64.app.tar.gz) |
+| **macOS (Intel x64)** | Apple `Virtualization.framework` (`vz` + `virtiofs`) | [**`x64.dmg` (2.55 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_x64.dmg) · [`.app.tar.gz` (2.54 MB)](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_x64.app.tar.gz) |
+| **Linux (x64 / amd64)** | Native Docker Engine (`/var/run/docker.sock` / rootless + systemd sleep) | [**`.deb` (2.75 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_amd64.deb) · [**`.rpm` (2.75 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock-0.2.0-1.x86_64.rpm) · [**`.AppImage` (77.7 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_amd64.AppImage) |
+
+### Quick Setup by OS
+
+<details open>
+<summary><b>Windows (10/11 WSL2)</b></summary>
+
+1. Download and run [`SlimDock_0.2.0_x64-setup.exe`](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_x64-setup.exe) (or `.msi`).
+2. Launch **SlimDock** — the **Zero-to-Docker Setup Wizard** opens automatically:
+   - Click **Auto-Install WSL2 (Admin UAC)** if WSL2 is missing (reboot if prompted).
+   - Click **1-Click Auto-Setup Everything** to tune `.wslconfig`, provision the `slimdock` Alpine Micro-VM, and install `docker.exe`, `docker compose`, and `docker buildx` into your User `PATH`.
+3. Open a **new** PowerShell/Terminal and verify: `docker version && docker run --rm alpine:latest echo "SlimDock Ready!"`
+
+</details>
+
+<details open>
+<summary><b>macOS (Apple Silicon &amp; Intel)</b></summary>
+
+1. Download [`SlimDock_0.2.0_aarch64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_aarch64.dmg) (Apple Silicon) or [`SlimDock_0.2.0_x64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.2.0/SlimDock_0.2.0_x64.dmg) (Intel), open it, and drag **SlimDock** to **Applications**.
+2. Since open-source releases are unsigned, clear the Gatekeeper quarantine attribute once if macOS prompts:
+   ```bash
+   xattr -cr /Applications/SlimDock.app
+   ```
+3. Launch **SlimDock** and click **1-Click Auto-Setup** (requires [Homebrew](https://brew.sh)) to install `lima`, `docker`, `docker-compose`, and `docker-buildx`, boot the Apple VZ Micro-VM, and configure `docker context use slimdock`.
+   *(Existing **Colima**, **OrbStack**, or **Rancher Desktop** sockets are also detected automatically.)*
+
+</details>
+
+<details open>
+<summary><b>Linux (Debian/Ubuntu, Fedora/RHEL, Universal AppImage)</b></summary>
+
+1. Install via package manager or run the AppImage:
+   ```bash
+   # Debian / Ubuntu
+   sudo apt install ./SlimDock_0.2.0_amd64.deb
+
+   # Fedora / RHEL
+   sudo rpm -i ./SlimDock-0.2.0-1.x86_64.rpm
+
+   # Universal AppImage
+   chmod +x SlimDock_0.2.0_amd64.AppImage && ./SlimDock_0.2.0_amd64.AppImage
+   ```
+2. Launch **SlimDock** and click **1-Click Auto-Setup** (`pkexec` installs Docker Engine/Compose/Buildx if needed, merges anti-bloat log rotation & BuildKit GC into `/etc/docker/daemon.json`, and adds your user to the `docker` group).
+
+</details>
 
 ---
 
@@ -89,17 +134,13 @@ flowchart LR
 
 ## Quick Start
 
-### Option 1: End-User Installer (Clean Windows Machine)
-1. Download and run `SlimDock_0.1.0_x64-setup.exe` (or `.msi`) from [**Releases**](https://github.com/maiductuan/SlimDock/releases/latest).
-2. On first launch, **SlimDock Zero-to-Docker Auto-Setup** opens automatically:
-   - Click **Auto-Install WSL2 (Admin UAC)** if WSL2 is not installed yet (reboot Windows if prompted).
-   - Click **1-Click Auto-Setup Everything** to configure `.wslconfig`, provision the `slimdock` Alpine Micro-VM, and install `docker.exe` + `docker compose` + `docker buildx` into your User `PATH`.
-3. Open a **new** PowerShell/Terminal window and verify:
-   ```powershell
-   docker version
-   docker compose version
-   docker run --rm alpine:latest echo "SlimDock Ready!"
-   ```
+### Option 1: End-User Installers
+See [**Download & Quick Setup (`v0.2.0`)**](#download--quick-setup-v020) at the top of this page for direct `.exe`/`.msi`, `.dmg`, and `.deb`/`.rpm`/`.AppImage` links, then verify from a new terminal:
+```bash
+docker version
+docker compose version
+docker run --rm alpine:latest echo "SlimDock Ready!"
+```
 
 ### Option 2: Build from Source (Development)
 Prerequisites: **Node.js 20+**, **pnpm**, **Rust (`cargo` / `rustc`)**, and **Microsoft Visual Studio C++ Build Tools**.
