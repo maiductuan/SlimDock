@@ -3,6 +3,7 @@ pub mod engine;
 pub mod migration;
 pub mod proxy;
 pub mod updater;
+pub mod wsl_mux;
 
 use crate::engine::config::load_app_config;
 use crate::engine::{active_backend, EngineMode, EngineState};

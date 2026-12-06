@@ -4,6 +4,14 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-06
+
+### Performance
+- **Persistent Multiplexed WSL2 Bridge (`yamux` + embedded `slimdock-relay`)**:
+  - Eliminated per-connection `wsl.exe` process spawn overhead on Windows by introducing a single persistent `yamux`-multiplexed stdio session (`WslMuxPool` + static `x86_64-unknown-linux-musl` `slimdock-relay` guest agent cross-compiled seamlessly via Rust's bundled `rust-lld`).
+  - Requires **zero Admin/UAC permissions** and opens **zero local TCP ports**, while preserving clean teardown on Auto-Sleep (`reset_docker_client`) and automatic fallback to `socat` / `docker system dial-stdio` when needed.
+  - Measured on live WSL2 Docker (`29.10.1`): single-request inspect dropped from `344 ms` → **`3 ms`** (~114× faster), container log streaming dropped from `398 ms` → **`13 ms`** (~30× faster), and a 10-way concurrent Named Pipe burst completed in **`558 ms`**.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

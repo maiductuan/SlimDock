@@ -47,6 +47,8 @@ jobs:
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'windows-latest' && 'x86_64-unknown-linux-musl' || '' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2

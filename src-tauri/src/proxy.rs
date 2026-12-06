@@ -77,6 +77,8 @@ pub struct AppState {
     pub cached_counts: RwLock<Option<(Option<usize>, Option<usize>, u64)>>,
     pub minimize_to_tray: AtomicBool,
     pub distro_has_socat: RwLock<HashMap<String, bool>>,
+    #[cfg(target_os = "windows")]
+    pub wsl_mux: crate::wsl_mux::WslMuxPool,
 }
 
 impl AppState {
@@ -96,6 +98,8 @@ impl AppState {
             cached_counts: RwLock::new(None),
             minimize_to_tray: AtomicBool::new(minimize),
             distro_has_socat: RwLock::new(HashMap::new()),
+            #[cfg(target_os = "windows")]
+            wsl_mux: crate::wsl_mux::WslMuxPool::new(),
         })
     }
 
@@ -119,6 +123,8 @@ impl AppState {
         *self.docker_client.write().await = None;
         *self.cached_docker_version.write().await = None;
         *self.cached_counts.write().await = None;
+        #[cfg(target_os = "windows")]
+        self.wsl_mux.reset().await;
     }
 
     pub async fn invalidate_distro_socat(&self, distro: &str) {
@@ -423,6 +429,37 @@ async fn handle_pipe_connection(
     }
 
     let distro = state.active_distro().await;
+    match state.wsl_mux.open_stream(&distro).await {
+        Ok(mux_stream) => {
+            use tokio_util::compat::FuturesAsyncReadCompatExt;
+            let mut mux_io = mux_stream.compat();
+            let (mut mux_read, mut mux_write) = io::split(&mut mux_io);
+            let (mut pipe_read, mut pipe_write) = io::split(pipe);
+
+            let mut to_mux = std::pin::pin!(async {
+                let _ = io::copy(&mut pipe_read, &mut mux_write).await;
+                let _ = mux_write.shutdown().await;
+            });
+            let mut from_mux = std::pin::pin!(async {
+                let _ = io::copy(&mut mux_read, &mut pipe_write).await;
+                let _ = pipe_write.shutdown().await;
+            });
+
+            tokio::select! {
+                _ = &mut to_mux => {
+                    let _ = tokio::time::timeout(Duration::from_secs(10), &mut from_mux).await;
+                }
+                _ = &mut from_mux => {}
+            }
+            return Ok(());
+        }
+        Err(e) => {
+            tracing::debug!(
+                "Persistent yamux relay unavailable for `{distro}` ({e}); falling back to stdio bridge"
+            );
+        }
+    }
+
     let has_socat = {
         let cached = state.distro_has_socat.read().await.get(&distro).copied();
         match cached {
@@ -619,10 +656,15 @@ mod tests {
         assert!(df.images.is_some());
 
         let (vhdx_path, vhdx_size, is_sparse) = get_vhdx_info("Ubuntu");
+        assert!(
+            state.wsl_mux.is_connected_for("Ubuntu").await,
+            "expected persistent yamux WSL bridge to be active"
+        );
 
-        // Measure pooled reuse performance on inspect + logs
+        // Measure pooled reuse performance on inspect + logs + 10-way parallel burst
         if let Some(first_id) = containers.first().and_then(|c| c.id.as_deref()) {
             use bollard::container::{InspectContainerOptions, LogsOptions};
+            use futures_util::future::join_all;
             use futures_util::StreamExt;
             let t0 = std::time::Instant::now();
             let _ = docker
@@ -644,15 +686,30 @@ mod tests {
             );
             while let Some(Ok(_)) = log_stream.next().await {}
             let logs_ms = t1.elapsed().as_millis();
+
+            // Force 10 distinct connections simultaneously via separate Docker clients
+            let t2 = std::time::Instant::now();
+            let par_tasks = (0..10).map(|_| async {
+                let c =
+                    Docker::connect_with_named_pipe(test_pipe, 30, bollard::API_DEFAULT_VERSION)
+                        .expect("parallel named pipe client");
+                c.inspect_container(first_id, None::<InspectContainerOptions>)
+                    .await
+                    .expect("parallel inspect via mux");
+            });
+            join_all(par_tasks).await;
+            let parallel_10_ms = t2.elapsed().as_millis();
+
             println!(
-                "Smoke OK: Docker={}, containers={}, vhdx={:?}, size={:?}, sparse={:?}, inspect_ms={}, logs_ms={}",
+                "Smoke OK: Docker={}, containers={}, vhdx={:?}, size={:?}, sparse={:?}, inspect_ms={}, logs_ms={}, parallel_10_ms={}",
                 version.version.unwrap_or_default(),
                 containers.len(),
                 vhdx_path,
                 vhdx_size,
                 is_sparse,
                 inspect_ms,
-                logs_ms
+                logs_ms,
+                parallel_10_ms
             );
         } else {
             println!(
