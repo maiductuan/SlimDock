@@ -4,6 +4,7 @@ import { api, formatBytes } from "../api";
 import type {
   AppConfig,
   DiskOverview,
+  PlatformKind,
   PruneReport,
   ReclaimResult,
 } from "../types";
@@ -11,14 +12,19 @@ import type {
 interface DiskOptimizerProps {
   disk: DiskOverview | null;
   appConfig: AppConfig | null;
+  platform: PlatformKind;
   onRefresh: () => void;
 }
 
 export function DiskOptimizer({
   disk,
   appConfig,
+  platform,
   onRefresh,
 }: DiskOptimizerProps) {
+  const isWindows = platform === "windows";
+  const isMac = platform === "macos";
+  const isLinux = platform === "linux";
   const [pruneContainers, setPruneContainers] = useState(true);
   const [pruneImages, setPruneImages] = useState(true);
   const [allUnusedImages, setAllUnusedImages] = useState(false);
@@ -85,7 +91,10 @@ export function DiskOptimizer({
     }
   }
 
-  const totalBar = Math.max(disk?.vhdx_size_bytes ?? 0, 1);
+  const effectiveDiskBytes = isLinux
+    ? disk?.docker_active_bytes ?? 0
+    : disk?.vhdx_size_bytes ?? 0;
+  const totalBar = Math.max(effectiveDiskBytes, 1);
   const pct = (val: number) => `${Math.min(100, (val / totalBar) * 100)}%`;
 
   return (
@@ -96,8 +105,11 @@ export function DiskOptimizer({
             Disk Optimizer
           </h1>
           <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-            Eliminate WSL2 `ext4.vhdx` bloat, prune dead caches & reclaim NTFS
-            space
+            {isMac
+              ? "Eliminate Apple VZ diffdisk bloat, prune dead caches & reclaim APFS space"
+              : isLinux
+              ? "Prune unused images, volumes & BuildKit caches on native Linux"
+              : "Eliminate WSL2 `ext4.vhdx` bloat, prune dead caches & reclaim NTFS space"}
           </p>
         </div>
         <button
@@ -119,34 +131,46 @@ export function DiskOptimizer({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-              VHDX Footprint: {disk ? formatBytes(disk.vhdx_size_bytes) : "—"}
+              {isMac
+                ? "APFS Sparse Disk Footprint: "
+                : isLinux
+                ? "Docker Active Footprint: "
+                : "VHDX Footprint: "}
+              {disk ? formatBytes(effectiveDiskBytes) : "—"}
             </div>
             <div className="text-xs font-mono text-slate-500 dark:text-zinc-500 mt-0.5 truncate max-w-2xl">
-              {disk?.vhdx_path ?? "VHDX path unavailable"}
+              {disk?.vhdx_path ??
+                (isLinux ? "Native Linux filesystem" : "Disk path unavailable")}
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <span
               className={`px-2.5 py-1 rounded-full text-xs font-medium border ${
-                disk?.is_sparse
-                  ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30"
-                  : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30"
+                isWindows && !disk?.is_sparse
+                  ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/30"
+                  : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30"
               }`}
             >
-              Sparse VHD: {disk?.is_sparse ? "ON" : "OFF"}
+              {isMac
+                ? "APFS Native Sparse"
+                : isLinux
+                ? "Native Linux FS"
+                : `Sparse VHD: ${disk?.is_sparse ? "ON" : "OFF"}`}
             </span>
-            <button
-              disabled={!disk || sparseBusy}
-              onClick={handleToggleSparse}
-              className="px-3 py-1 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-40"
-            >
-              {sparseBusy
-                ? "Updating..."
-                : disk?.is_sparse
-                ? "Disable Sparse"
-                : "Enable Sparse (Re-mounts VM)"}
-            </button>
+            {isWindows && (
+              <button
+                disabled={!disk || sparseBusy}
+                onClick={handleToggleSparse}
+                className="px-3 py-1 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-40"
+              >
+                {sparseBusy
+                  ? "Updating..."
+                  : disk?.is_sparse
+                  ? "Disable Sparse"
+                  : "Enable Sparse (Re-mounts VM)"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -391,10 +415,18 @@ export function DiskOptimizer({
             </div>
             <div className="flex justify-between rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950/60 dark:border-zinc-800 px-3 py-2">
               <span className="text-slate-500 dark:text-zinc-400">
-                WSL2 VHD Mode
+                {isMac
+                  ? "macOS VM Disk Mode"
+                  : isLinux
+                  ? "Host Storage Mode"
+                  : "WSL2 VHD Mode"}
               </span>
               <span className="text-sky-700 dark:text-cyan-300">
-                Sparse Auto-Reclaim
+                {isMac
+                  ? "APFS Sparse + virtiofs"
+                  : isLinux
+                  ? "Native Filesystem"
+                  : "Sparse Auto-Reclaim"}
               </span>
             </div>
           </div>

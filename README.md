@@ -2,25 +2,24 @@
 
 [![Release](https://img.shields.io/github/v/release/maiductuan/SlimDock?include_prereleases&style=flat-square&color=10b981)](https://github.com/maiductuan/SlimDock/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20WSL2-0078d6?style=flat-square)](https://github.com/maiductuan/SlimDock)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-0078d6?style=flat-square)](https://github.com/maiductuan/SlimDock)
 [![Built with Tauri 2 + Rust + React 19](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust%20%2B%20React%2019-f97316?style=flat-square)](https://tauri.app)
 
-**An ultra-lightweight Docker Desktop alternative for Windows WSL2 — engineered to eliminate runaway `ext4.vhdx` disk bloat, idle RAM/CPU drain, and painful clean-machine setup.**
+**An ultra-lightweight Docker Desktop alternative for Windows (WSL2), macOS (Apple Virtualization.framework), and Linux (Native) — engineered to eliminate runaway disk bloat, idle RAM/CPU drain, and painful clean-machine setup.**
 
-Built with **Tauri 2 (Rust backend + native WebView2)** and **React 19**, SlimDock provisions a minimal **Alpine Linux Micro-VM** (~3.5 MB download, ~45 MB rootfs) with **Auto-Sleep (0% CPU)**, **Sparse VHD + 1-Click `fstrim`**, **Anti-Bloat Engine Hygiene**, and **Zero-to-Docker Auto-Setup** for fresh Windows PCs.
+Built with **Tauri 2 (Rust backend + native WebView)** and **React 19**, SlimDock provisions a minimal **Alpine / Lima Micro-VM** (or connects natively on Linux) with **Auto-Sleep (0% CPU)**, **Sparse Disk + 1-Click `fstrim`**, **Anti-Bloat Engine Hygiene**, and **Zero-to-Docker Auto-Setup**.
 
 ---
 
 ## Download
 
-Get the latest Windows x64 installers from [**GitHub Releases**](https://github.com/maiductuan/SlimDock/releases/latest):
+Get installers for **Windows**, **macOS**, and **Linux** from [**GitHub Releases**](https://github.com/maiductuan/SlimDock/releases/latest):
 
-| Installer | Size | Best For |
+| Platform | Runtime Backend | Installer Formats |
 | :--- | :--- | :--- |
-| **`SlimDock_0.1.0_x64-setup.exe`** (NSIS) | ~2.48 MiB | Standard per-user/system Windows installation |
-| **`SlimDock_0.1.0_x64_en-US.msi`** (MSI) | ~3.39 MiB | Enterprise / MSI deployment |
-
-> Requirements: Windows 10 (64-bit, build `19041`+) or Windows 11 (64-bit) with CPU virtualization (`VT-x` / `AMD-V`) enabled.
+| **Windows 10/11 (x64)** | WSL2 Alpine Micro-VM (~45 MB) or Existing WSL2 Distro | `.exe` (NSIS ~2.48 MiB), `.msi` (~3.39 MiB) |
+| **macOS (Apple Silicon & Intel)** | Apple `Virtualization.framework` (`vz` + `virtiofs` + Rosetta) via Lima | `.dmg` (`aarch64` & `x86_64`) |
+| **Linux (x64)** | Native Docker Engine (`/var/run/docker.sock` / rootless + systemd socket sleep) | `.deb`, `.AppImage` |
 
 ---
 
@@ -130,10 +129,11 @@ pnpm tauri build
 
 ---
 
-## Platform Support & Roadmap
+## Platform Support
 
-- **Windows 10 (build 19041+) / Windows 11 (WSL2)**: Fully supported (`WslBackend` + `bootstrap`).
-- **Linux Native (`/var/run/docker.sock`) & macOS (`Apple Virtualization.framework`)**: Abstracted via the `RuntimeBackend` trait in `src-tauri/src/engine/`, scaffolded for upcoming releases.
+- **Windows 10 (build 19041+) / Windows 11 (WSL2)**: `WslBackend` — dedicated Alpine Micro-VM (`slimdock`), existing WSL2 distro attach, Named Pipe Proxy (`\\.\pipe\slimdock_engine` & `\\.\pipe\docker_engine`), Sparse VHD + `fstrim`, Zero-to-Docker auto-setup.
+- **macOS (Apple Silicon & Intel)**: `MacVzBackend` — Apple `Virtualization.framework` (`vmType: vz`, `virtiofs`, Rosetta) via Lima, Unix socket Wake-on-Connect proxy (`~/.slimdock/docker.sock`), APFS sparse `diffdisk` + `fstrim`, Colima/OrbStack external runtime attach, Homebrew auto-setup & LaunchAgent startup.
+- **Linux (Native)**: `LinuxNativeBackend` — zero-VM native `/var/run/docker.sock` & rootless Docker support, systemd socket-activation Sleep (`docker.service` stopped while `docker.socket` remains active), `pkexec` auto-setup + anti-bloat `/etc/docker/daemon.json`, XDG autostart.
 
 ---
 

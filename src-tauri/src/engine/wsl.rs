@@ -598,6 +598,7 @@ pub async fn start_distro_docker(config: &AppConfig) -> Result<(), String> {
             }
             Err(format!("Docker daemon did not become ready inside WSL2 distro '{name}'"))
         }
+        EngineMode::NativeLinux | EngineMode::ExternalSocket(_) => start_managed_alpine().await,
     }
 }
 
@@ -615,7 +616,7 @@ pub async fn stop_distro_docker(config: &AppConfig) -> Result<(), String> {
                 .await;
             Ok(())
         }
-        EngineMode::WslDistro(_name) => {
+        EngineMode::WslDistro(_) | EngineMode::NativeLinux | EngineMode::ExternalSocket(_) => {
             // Never kill user's general-purpose Ubuntu/WSL distro from SlimDock
             Ok(())
         }
@@ -657,8 +658,10 @@ pub async fn run_fstrim_on_distro(distro: &str) -> Result<ReclaimResult, String>
 impl RuntimeBackend for WslBackend {
     fn active_distro_name(&self, config: &AppConfig) -> String {
         match &config.engine_mode {
-            EngineMode::ManagedAlpine => MANAGED_DISTRO_NAME.to_string(),
             EngineMode::WslDistro(name) => name.clone(),
+            EngineMode::ManagedAlpine
+            | EngineMode::NativeLinux
+            | EngineMode::ExternalSocket(_) => MANAGED_DISTRO_NAME.to_string(),
         }
     }
 

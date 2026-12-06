@@ -3,16 +3,13 @@ pub mod engine;
 pub mod proxy;
 
 use crate::engine::config::load_app_config;
-use crate::engine::{EngineMode, EngineState, RuntimeBackend};
+use crate::engine::{active_backend, EngineMode, EngineState};
 use crate::proxy::{spawn_proxy_and_watchdog, AppState};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, WindowEvent};
-
-#[cfg(target_os = "windows")]
-use crate::engine::wsl::WslBackend;
 
 pub fn run() {
     tracing_subscriber::fmt()
@@ -134,22 +131,22 @@ fn setup_tray(app: &tauri::App, state: Arc<AppState>) -> tauri::Result<()> {
                 "sleep" => {
                     tauri::async_runtime::spawn(async move {
                         let cfg = st.config.read().await.clone();
-                        #[cfg(target_os = "windows")]
-                        let _ = WslBackend.sleep(&cfg).await;
+                        let _ = active_backend().sleep(&cfg).await;
                         st.reset_docker_client().await;
-                        *st.engine_state.write().await =
-                            if matches!(cfg.engine_mode, EngineMode::ManagedAlpine) {
-                                EngineState::Sleeping
-                            } else {
-                                EngineState::Stopped
-                            };
+                        *st.engine_state.write().await = if matches!(
+                            cfg.engine_mode,
+                            EngineMode::ManagedAlpine | EngineMode::NativeLinux
+                        ) {
+                            EngineState::Sleeping
+                        } else {
+                            EngineState::Stopped
+                        };
                     });
                 }
                 "trim" => {
                     tauri::async_runtime::spawn(async move {
                         let cfg = st.config.read().await.clone();
-                        #[cfg(target_os = "windows")]
-                        let _ = WslBackend.reclaim_disk(&cfg).await;
+                        let _ = active_backend().reclaim_disk(&cfg).await;
                     });
                 }
                 "quit" => {

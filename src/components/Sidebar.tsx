@@ -90,7 +90,7 @@ export function Sidebar({
               SlimDock
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono truncate">
-              v0.1 · Windows WSL2
+              v0.1 · {overview?.platform_label ?? "Container Engine"}
             </div>
           </div>
         </div>

@@ -320,6 +320,7 @@ export default function App() {
           <DiskOptimizer
             disk={disk}
             appConfig={appConfig}
+            platform={overview?.platform ?? envStatus?.platform ?? "windows"}
             onRefresh={() => refreshAll(true)}
           />
         )}

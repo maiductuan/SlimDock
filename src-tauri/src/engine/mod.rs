@@ -4,28 +4,67 @@ use std::pin::Pin;
 
 pub mod bootstrap;
 pub mod config;
+pub mod linux;
+pub mod macos;
 
 #[cfg(target_os = "windows")]
 pub mod wsl;
-#[cfg(target_os = "linux")]
-pub mod linux;
-#[cfg(target_os = "macos")]
-pub mod macos;
 
 pub use bootstrap::{
     BootstrapAction, CliInstallResult, EnvironmentStatus, SetupProgress, WslInstallOutcome,
 };
+
+pub fn current_platform() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+pub fn current_platform_label() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Windows WSL2"
+    } else if cfg!(target_os = "macos") {
+        "macOS Apple VZ"
+    } else {
+        "Linux Native"
+    }
+}
+
+pub fn active_backend() -> &'static dyn RuntimeBackend {
+    #[cfg(target_os = "windows")]
+    {
+        &wsl::WslBackend
+    }
+    #[cfg(target_os = "macos")]
+    {
+        &macos::MacVzBackend
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        &linux::LinuxNativeBackend
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", content = "name")]
 pub enum EngineMode {
     ManagedAlpine,
     WslDistro(String),
+    NativeLinux,
+    ExternalSocket(String),
 }
 
 impl Default for EngineMode {
     fn default() -> Self {
-        Self::ManagedAlpine
+        if cfg!(target_os = "linux") {
+            Self::NativeLinux
+        } else {
+            Self::ManagedAlpine
+        }
     }
 }
 
@@ -85,12 +124,16 @@ pub struct AppConfig {
     pub buildkit_gc_keep_storage: String,
     #[serde(default)]
     pub pending_setup_after_reboot: bool,
+    #[serde(default)]
+    pub vm_memory_gb: Option<u32>,
+    #[serde(default)]
+    pub vm_cpus: Option<u32>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            engine_mode: EngineMode::ManagedAlpine,
+            engine_mode: EngineMode::default(),
             auto_sleep_minutes: 10,
             bind_default_docker_pipe: true,
             minimize_to_tray: true,
@@ -98,6 +141,8 @@ impl Default for AppConfig {
             log_max_file: "3".to_string(),
             buildkit_gc_keep_storage: "2GB".to_string(),
             pending_setup_after_reboot: false,
+            vm_memory_gb: None,
+            vm_cpus: None,
         }
     }
 }

@@ -50,8 +50,14 @@ export function Dashboard({
   onOpenSetup,
   onNavigate,
 }: DashboardProps) {
+  const platform = overview?.platform ?? envStatus?.platform ?? "windows";
+  const isWindows = platform === "windows";
+  const isMac = platform === "macos";
+  const isLinux = platform === "linux";
   const isRunning = overview?.engine_state.state === "Running";
-  const isManagedAlpine = overview?.engine_mode.type === "ManagedAlpine";
+  const isManagedAlpine =
+    overview?.engine_mode.type === "ManagedAlpine" ||
+    overview?.engine_mode.type === "NativeLinux";
 
   return (
     <div className="space-y-6">
@@ -108,7 +114,7 @@ export function Dashboard({
               </div>
               <p className="text-xs text-amber-800/90 dark:text-zinc-300 mt-0.5">
                 {envStatus.issues[0] ??
-                  "WSL2, Alpine Micro-VM, or Windows Docker CLI needs automatic setup."}
+                  "Container runtime or Docker CLI needs automatic setup."}
               </p>
             </div>
           </div>
@@ -129,17 +135,15 @@ export function Dashboard({
             </div>
             <div>
               <div className="text-sm font-medium text-emerald-900 dark:text-emerald-200">
-                Attached to existing WSL2 distro:{" "}
+                {isMac
+                  ? "Attached to external macOS runtime: "
+                  : "Attached to existing WSL2 distro: "}
                 <span className="font-mono">{overview?.active_distro}</span>
               </div>
               <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
-                You can inspect & reclaim disk right now, or switch to the
-                dedicated{" "}
-                <span className="font-mono text-slate-900 dark:text-zinc-200">
-                  slimdock
-                </span>{" "}
-                Alpine Micro-VM (~45 MB rootfs, Auto-Sleep 0% CPU, Sparse VHD)
-                in Engine & VM settings.
+                {isMac
+                  ? "You can manage containers & images now, or switch to the dedicated slimdock Apple VZ Micro-VM in Engine & VM settings."
+                  : "You can inspect & reclaim disk right now, or switch to the dedicated slimdock Alpine Micro-VM (~45 MB rootfs, Auto-Sleep 0% CPU, Sparse VHD) in Engine & VM settings."}
               </p>
             </div>
           </div>
@@ -213,15 +217,31 @@ export function Dashboard({
           className="cursor-pointer rounded-xl border border-slate-200 bg-white shadow-xs hover:border-slate-300 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:hover:border-zinc-700 dark:shadow-none transition-colors p-4"
         >
           <div className="flex items-center justify-between text-slate-500 dark:text-zinc-400 text-xs">
-            <span>VHDX Host Disk</span>
+            <span>
+              {isMac
+                ? "VM Disk (APFS Sparse)"
+                : isLinux
+                ? "Docker Data Footprint"
+                : "VHDX Host Disk"}
+            </span>
             <HardDrive className="w-4 h-4 text-amber-600 dark:text-amber-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100">
-            {disk ? formatBytes(disk.vhdx_size_bytes) : "—"}
+            {disk
+              ? formatBytes(
+                  isLinux ? disk.docker_active_bytes : disk.vhdx_size_bytes
+                )
+              : "—"}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-zinc-500 font-mono">
             Active: {disk ? formatBytes(disk.docker_active_bytes) : "—"} ·{" "}
-            {disk?.is_sparse ? "Sparse ON" : "Sparse OFF"}
+            {isMac
+              ? "APFS Sparse"
+              : isLinux
+              ? "Native FS"
+              : disk?.is_sparse
+              ? "Sparse ON"
+              : "Sparse OFF"}
           </div>
         </div>
       </div>
@@ -231,10 +251,14 @@ export function Dashboard({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                1-Click Disk Shrink (`fstrim`)
+                {isLinux ? "1-Click Cache Reclaim" : "1-Click Disk Shrink (`fstrim`)"}
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                Return unallocated ext4 blocks inside WSL2 back to Windows NTFS.
+                {isMac
+                  ? "Return unallocated ext4 blocks inside Lima VM back to macOS APFS."
+                  : isLinux
+                  ? "Prune unused BuildKit cache directly on native Linux."
+                  : "Return unallocated ext4 blocks inside WSL2 back to Windows NTFS."}
               </p>
             </div>
             <button
@@ -308,10 +332,12 @@ export function Dashboard({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                Windows Named Pipe Bridge
+                {isWindows ? "Windows Named Pipe Bridge" : "Unix Socket Bridge"}
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
-                Auto-wakes sleeping Micro-VM when Docker CLI connects.
+                {isLinux
+                  ? "Connects directly to native Linux Docker socket."
+                  : "Auto-wakes sleeping Micro-VM when Docker CLI connects."}
               </p>
             </div>
             <Zap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />

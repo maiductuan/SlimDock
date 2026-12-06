@@ -1,6 +1,10 @@
+export type PlatformKind = "windows" | "linux" | "macos";
+
 export type EngineMode =
   | { type: "ManagedAlpine" }
-  | { type: "WslDistro"; name: string };
+  | { type: "WslDistro"; name: string }
+  | { type: "NativeLinux" }
+  | { type: "ExternalSocket"; name: string };
 
 export type EngineState =
   | { state: "NotInstalled" }
@@ -12,6 +16,8 @@ export type EngineState =
   | { state: "Error"; detail: string };
 
 export interface OverviewInfo {
+  platform: PlatformKind;
+  platform_label: string;
   engine_state: EngineState;
   engine_mode: EngineMode;
   active_distro: string;
@@ -170,6 +176,8 @@ export interface AppConfig {
   log_max_file: string;
   buildkit_gc_keep_storage: string;
   pending_setup_after_reboot?: boolean;
+  vm_memory_gb?: number | null;
+  vm_cpus?: number | null;
 }
 
 export type BootstrapAction =
@@ -180,6 +188,8 @@ export type BootstrapAction =
   | "Ready";
 
 export interface EnvironmentStatus {
+  platform: PlatformKind;
+  platform_label: string;
   wsl_installed: boolean;
   wsl2_ready: boolean;
   wsl_version_info: string | null;

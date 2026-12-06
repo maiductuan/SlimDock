@@ -3,11 +3,11 @@ use crate::engine::config::{
     load_wsl_config, save_app_config, save_wsl_config, wslconfig_path,
 };
 use crate::engine::{
-    AppConfig, DiskOverview, EngineMode, EngineState, ReclaimResult, RuntimeBackend,
-    WslConfigSettings, WslDistroInfo,
+    active_backend, current_platform, current_platform_label, AppConfig, DiskOverview, EngineMode,
+    EngineState, ReclaimResult, WslConfigSettings, WslDistroInfo,
 };
 use crate::proxy::{
-    AppState, ProxyStatus, DEFAULT_DOCKER_PIPE_NAME, PRIMARY_PIPE_NAME,
+    primary_endpoint_label, secondary_endpoint_label, AppState, ProxyStatus,
 };
 use bollard::container::{
     InspectContainerOptions, ListContainersOptions, LogsOptions, PruneContainersOptions,
@@ -30,8 +30,11 @@ use tauri::{AppHandle, Emitter, State};
 #[cfg(target_os = "windows")]
 use crate::engine::wsl::{
     get_vhdx_info, list_wsl_distros_sync, provision_alpine_vm as wsl_provision_alpine,
-    run_fstrim_on_distro, set_distro_sparse, WslBackend,
+    set_distro_sparse,
 };
+
+#[cfg(target_os = "windows")]
+use crate::proxy::PRIMARY_PIPE_NAME;
 
 pub fn connect_docker() -> Result<Docker, String> {
     #[cfg(target_os = "windows")]
@@ -39,7 +42,28 @@ pub fn connect_docker() -> Result<Docker, String> {
         Docker::connect_with_named_pipe(PRIMARY_PIPE_NAME, 120, bollard::API_DEFAULT_VERSION)
             .map_err(|e| format!("Failed to connect Docker named pipe: {e}"))
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let proxy_sock = crate::engine::macos::slimdock_proxy_socket_path();
+        if proxy_sock.exists() {
+            Docker::connect_with_unix(
+                &proxy_sock.to_string_lossy(),
+                120,
+                bollard::API_DEFAULT_VERSION,
+            )
+            .map_err(|e| format!("Failed to connect SlimDock macOS socket: {e}"))
+        } else {
+            Docker::connect_with_socket_defaults()
+                .map_err(|e| format!("Failed to connect macOS Docker socket: {e}"))
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let sock = crate::engine::linux::resolve_docker_socket_str();
+        Docker::connect_with_unix(&sock, 120, bollard::API_DEFAULT_VERSION)
+            .map_err(|e| format!("Failed to connect Linux Docker socket: {e}"))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         Docker::connect_with_socket_defaults()
             .map_err(|e| format!("Failed to connect Docker socket: {e}"))
@@ -48,6 +72,8 @@ pub fn connect_docker() -> Result<Docker, String> {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OverviewInfo {
+    pub platform: String,
+    pub platform_label: String,
     pub engine_state: EngineState,
     pub engine_mode: EngineMode,
     pub active_distro: String,
@@ -150,6 +176,8 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .map(|v| v.len())
                         .unwrap_or(0);
                     return Ok(OverviewInfo {
+                        platform: current_platform().to_string(),
+                        platform_label: current_platform_label().to_string(),
                         engine_state: EngineState::Running,
                         engine_mode: cfg.engine_mode,
                         active_distro,
@@ -182,6 +210,8 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         .map(|v| v.len())
                         .unwrap_or(0);
                     return Ok(OverviewInfo {
+                        platform: current_platform().to_string(),
+                        platform_label: current_platform_label().to_string(),
                         engine_state: EngineState::Running,
                         engine_mode: cfg.engine_mode,
                         active_distro,
@@ -202,15 +232,14 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
         }
     }
 
-    #[cfg(target_os = "windows")]
-    let engine_state = WslBackend.status(&cfg).await?;
-    #[cfg(not(target_os = "windows"))]
-    let engine_state = EngineState::Stopped;
+    let engine_state = active_backend().status(&cfg).await?;
 
     *state.engine_state.write().await = engine_state.clone();
 
     if !matches!(engine_state, EngineState::Running) {
         return Ok(OverviewInfo {
+            platform: current_platform().to_string(),
+            platform_label: current_platform_label().to_string(),
             engine_state,
             engine_mode: cfg.engine_mode,
             active_distro,
@@ -247,6 +276,8 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
         .unwrap_or(0);
 
     Ok(OverviewInfo {
+        platform: current_platform().to_string(),
+        platform_label: current_platform_label().to_string(),
         engine_state,
         engine_mode: cfg.engine_mode,
         active_distro,
@@ -837,9 +868,24 @@ pub async fn get_disk_overview(state: State<'_, Arc<AppState>>) -> Result<DiskOv
     .await
     .map_err(|e| format!("Task join error: {e}"))?;
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    let (vhdx_path, vhdx_size_opt, is_sparse_opt) = {
+        let (p, sz, sp) = tokio::task::spawn_blocking(crate::engine::macos::get_apfs_disk_info)
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?;
+        (p, Some(sz), Some(sp))
+    };
+
+    #[cfg(target_os = "linux")]
+    let (vhdx_path, vhdx_size_opt, is_sparse_opt): (Option<String>, Option<u64>, Option<bool>) = {
+        let sock = crate::engine::linux::resolve_docker_socket();
+        let dir = crate::engine::linux::data_dir_path(&sock);
+        (Some(dir.to_string_lossy().to_string()), None, Some(true))
+    };
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let (vhdx_path, vhdx_size_opt, is_sparse_opt): (Option<String>, Option<u64>, Option<bool>) =
-        (None, None, None);
+        (None, None, Some(true));
 
     let vhdx_size_bytes = vhdx_size_opt.unwrap_or(0);
     let is_sparse = is_sparse_opt.unwrap_or(false);
@@ -968,18 +1014,18 @@ pub async fn prune_storage(
     }
 
     if req.build_cache {
+        let cache_before: u64 = docker
+            .df()
+            .await
+            .ok()
+            .and_then(|d| d.build_cache)
+            .unwrap_or_default()
+            .iter()
+            .map(|b| b.size.unwrap_or(0).max(0) as u64)
+            .sum();
+
         #[cfg(target_os = "windows")]
         {
-            let cache_before: u64 = docker
-                .df()
-                .await
-                .ok()
-                .and_then(|d| d.build_cache)
-                .unwrap_or_default()
-                .iter()
-                .map(|b| b.size.unwrap_or(0).max(0) as u64)
-                .sum();
-
             let distro = state.active_distro().await;
             let out = crate::engine::wsl::wsl_async_command()
                 .args([
@@ -1000,29 +1046,73 @@ pub async fn prune_storage(
                 let err = String::from_utf8_lossy(&out.stderr);
                 return Err(format!("Prune build cache failed: {err}"));
             }
-
-            let cache_after: u64 = docker
-                .df()
-                .await
-                .ok()
-                .and_then(|d| d.build_cache)
-                .unwrap_or_default()
-                .iter()
-                .map(|b| b.size.unwrap_or(0).max(0) as u64)
-                .sum();
-            reclaimed += cache_before.saturating_sub(cache_after);
         }
+
+        #[cfg(target_os = "macos")]
+        {
+            let cfg_now = state.config.read().await.clone();
+            let out = if matches!(cfg_now.engine_mode, EngineMode::ManagedAlpine) {
+                let lima_bin = crate::engine::macos::find_bin_path("limactl")
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "limactl".to_string());
+                tokio::process::Command::new(lima_bin)
+                    .args([
+                        "shell",
+                        crate::engine::macos::MANAGED_LIMA_NAME,
+                        "docker",
+                        "builder",
+                        "prune",
+                        "-af",
+                    ])
+                    .output()
+                    .await
+            } else {
+                let docker_bin = crate::engine::macos::find_bin_path("docker")
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "docker".to_string());
+                tokio::process::Command::new(docker_bin)
+                    .args(["builder", "prune", "-af"])
+                    .output()
+                    .await
+            }
+            .map_err(|e| format!("Prune build cache failed: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("Prune build cache failed: {err}"));
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let out = tokio::process::Command::new("docker")
+                .args(["builder", "prune", "-af"])
+                .output()
+                .await
+                .map_err(|e| format!("Prune build cache failed: {e}"))?;
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("Prune build cache failed: {err}"));
+            }
+        }
+
+        let cache_after: u64 = docker
+            .df()
+            .await
+            .ok()
+            .and_then(|d| d.build_cache)
+            .unwrap_or_default()
+            .iter()
+            .map(|b| b.size.unwrap_or(0).max(0) as u64)
+            .sum();
+        reclaimed += cache_before.saturating_sub(cache_after);
     }
 
     let fstrim_result = if req.run_fstrim_after {
-        #[cfg(target_os = "windows")]
-        {
-            let distro = state.active_distro().await;
-            Some(run_fstrim_on_distro(&distro).await?)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            None
+        let cfg_now = state.config.read().await.clone();
+        match active_backend().reclaim_disk(&cfg_now).await {
+            Ok(res) => Some(res),
+            Err(_) if cfg!(target_os = "linux") => None,
+            Err(e) => return Err(e),
         }
     } else {
         None
@@ -1040,15 +1130,8 @@ pub async fn prune_storage(
 #[tauri::command]
 pub async fn run_fstrim(state: State<'_, Arc<AppState>>) -> Result<ReclaimResult, String> {
     state.touch_activity();
-    #[cfg(target_os = "windows")]
-    {
-        let distro = state.active_distro().await;
-        run_fstrim_on_distro(&distro).await
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err("fstrim is only used on WSL2 VHDX disks".to_string())
-    }
+    let cfg = state.config.read().await.clone();
+    active_backend().reclaim_disk(&cfg).await
 }
 
 #[tauri::command]
@@ -1068,7 +1151,7 @@ pub async fn toggle_sparse_vhd(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (state, distro, enable);
-        Err("Sparse VHD is Windows-only".to_string())
+        Err("Sparse VHD toggle is only needed on Windows WSL2".to_string())
     }
 }
 
@@ -1080,7 +1163,46 @@ pub async fn list_wsl_distros() -> Result<Vec<WslDistroInfo>, String> {
             .await
             .map_err(|e| format!("Task join error: {e}"))?
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(|| {
+            let mut list = Vec::new();
+            if crate::engine::macos::lima_instance_exists() {
+                let (path, size, sparse) = crate::engine::macos::get_apfs_disk_info();
+                list.push(WslDistroInfo {
+                    name: crate::engine::macos::MANAGED_LIMA_NAME.to_string(),
+                    state: "Configured".to_string(),
+                    wsl_version: 2,
+                    is_default: true,
+                    vhdx_path: path,
+                    vhdx_size_bytes: Some(size),
+                    is_sparse: Some(sparse),
+                    has_docker: true,
+                });
+            }
+            for (label, sock) in crate::engine::macos::detect_external_sockets() {
+                let reachable = crate::engine::macos::is_socket_reachable(&sock);
+                list.push(WslDistroInfo {
+                    name: sock.to_string_lossy().to_string(),
+                    state: if reachable {
+                        format!("{label} (Running)")
+                    } else {
+                        format!("{label} (Stopped)")
+                    },
+                    wsl_version: 2,
+                    is_default: false,
+                    vhdx_path: None,
+                    vhdx_size_bytes: None,
+                    is_sparse: None,
+                    has_docker: reachable,
+                });
+            }
+            list
+        })
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Ok(vec![])
     }
@@ -1113,16 +1235,25 @@ pub async fn provision_alpine_vm(
 
     #[cfg(target_os = "windows")]
     let res = wsl_provision_alpine(Some(&app), &cfg, force_reinstall).await;
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    let res = crate::engine::macos::provision_lima_vm(Some(&app), &cfg, force_reinstall).await;
+    #[cfg(target_os = "linux")]
+    let res = {
+        let _ = force_reinstall;
+        bootstrap::run_auto_setup(Some(&app), &cfg, true, true, false)
+            .await
+            .map(|_| ())
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     let res: Result<(), String> = {
         let _ = (app, force_reinstall, cfg);
-        Err("Alpine WSL2 provisioning is Windows-only".to_string())
+        Err("Unsupported operating system".to_string())
     };
 
     match res {
         Ok(()) => {
             let mut cfg_w = state.config.write().await;
-            cfg_w.engine_mode = EngineMode::ManagedAlpine;
+            cfg_w.engine_mode = EngineMode::default();
             save_app_config(&cfg_w)?;
             drop(cfg_w);
             let distro = state.active_distro().await;
@@ -1146,10 +1277,7 @@ pub async fn start_engine(state: State<'_, Arc<AppState>>) -> Result<(), String>
 #[tauri::command]
 pub async fn stop_engine(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let cfg = state.config.read().await.clone();
-    #[cfg(target_os = "windows")]
-    {
-        WslBackend.stop(&cfg).await?;
-    }
+    active_backend().stop(&cfg).await?;
     state.reset_docker_client().await;
     *state.engine_state.write().await = EngineState::Stopped;
     Ok(())
@@ -1158,16 +1286,14 @@ pub async fn stop_engine(state: State<'_, Arc<AppState>>) -> Result<(), String> 
 #[tauri::command]
 pub async fn sleep_engine(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let cfg = state.config.read().await.clone();
-    #[cfg(target_os = "windows")]
-    {
-        WslBackend.sleep(&cfg).await?;
-    }
+    active_backend().sleep(&cfg).await?;
     state.reset_docker_client().await;
-    *state.engine_state.write().await = if matches!(cfg.engine_mode, EngineMode::ManagedAlpine) {
-        EngineState::Sleeping
-    } else {
-        EngineState::Stopped
-    };
+    *state.engine_state.write().await =
+        if matches!(cfg.engine_mode, EngineMode::ManagedAlpine | EngineMode::NativeLinux) {
+            EngineState::Sleeping
+        } else {
+            EngineState::Stopped
+        };
     Ok(())
 }
 
@@ -1208,10 +1334,24 @@ pub async fn save_app_config_cmd(
 
 #[tauri::command]
 pub async fn get_proxy_status(state: State<'_, Arc<AppState>>) -> Result<ProxyStatus, String> {
+    #[cfg(target_os = "linux")]
+    let primary_listening = {
+        let ok = tokio::task::spawn_blocking(|| {
+            let sock = crate::engine::linux::resolve_docker_socket();
+            crate::engine::linux::socket_reachable(&sock)
+        })
+        .await
+        .unwrap_or(false);
+        state.primary_listening.store(ok, Ordering::Relaxed);
+        ok
+    };
+    #[cfg(not(target_os = "linux"))]
+    let primary_listening = state.primary_listening.load(Ordering::Relaxed);
+
     Ok(ProxyStatus {
-        primary_pipe: PRIMARY_PIPE_NAME.to_string(),
-        primary_listening: state.primary_listening.load(Ordering::Relaxed),
-        default_pipe: DEFAULT_DOCKER_PIPE_NAME.to_string(),
+        primary_pipe: primary_endpoint_label(),
+        primary_listening,
+        default_pipe: secondary_endpoint_label(),
         default_pipe_listening: state.default_pipe_listening.load(Ordering::Relaxed),
         default_pipe_note: state.default_pipe_note.read().await.clone(),
         active_connections: state.active_connections.load(Ordering::Relaxed),
@@ -1265,7 +1405,7 @@ pub async fn auto_setup_environment(
         Ok(status) => {
             let mut cfg_w = state.config.write().await;
             if install_vm {
-                cfg_w.engine_mode = EngineMode::ManagedAlpine;
+                cfg_w.engine_mode = EngineMode::default();
             }
             cfg_w.pending_setup_after_reboot = false;
             save_app_config(&cfg_w)?;

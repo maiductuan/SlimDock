@@ -1,4 +1,4 @@
-use crate::engine::{AppConfig, EngineMode, EngineState, RuntimeBackend};
+use crate::engine::{active_backend, AppConfig, EngineMode, EngineState};
 use bollard::Docker;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -8,10 +8,50 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, RwLock};
 
 #[cfg(target_os = "windows")]
-use crate::engine::wsl::{wsl_async_command, WslBackend};
+use crate::engine::wsl::wsl_async_command;
 
 pub const PRIMARY_PIPE_NAME: &str = r"\\.\pipe\slimdock_engine";
 pub const DEFAULT_DOCKER_PIPE_NAME: &str = r"\\.\pipe\docker_engine";
+
+pub fn primary_endpoint_label() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        PRIMARY_PIPE_NAME.to_string()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::engine::macos::slimdock_proxy_socket_path()
+            .to_string_lossy()
+            .to_string()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::engine::linux::resolve_docker_socket_str()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        "/var/run/docker.sock".to_string()
+    }
+}
+
+pub fn secondary_endpoint_label() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        DEFAULT_DOCKER_PIPE_NAME.to_string()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "Lima Apple VZ upstream socket".to_string()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "systemd docker.socket".to_string()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        "—".to_string()
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProxyStatus {
@@ -111,17 +151,7 @@ impl AppState {
 
     pub async fn active_distro(&self) -> String {
         let cfg = self.config.read().await;
-        #[cfg(target_os = "windows")]
-        {
-            WslBackend.active_distro_name(&cfg)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            match &cfg.engine_mode {
-                EngineMode::ManagedAlpine => "slimdock".to_string(),
-                EngineMode::WslDistro(n) => n.clone(),
-            }
-        }
+        active_backend().active_distro_name(&cfg)
     }
 
     pub async fn ensure_awake(&self) -> Result<(), String> {
@@ -138,41 +168,31 @@ impl AppState {
         self.touch_activity();
 
         let cfg = self.config.read().await.clone();
-        #[cfg(target_os = "windows")]
-        {
-            let backend = WslBackend;
-            let st = backend.status(&cfg).await?;
-            match st {
-                EngineState::Running => {
-                    *self.engine_state.write().await = EngineState::Running;
-                    return Ok(());
-                }
-                EngineState::NotInstalled => {
-                    *self.engine_state.write().await = EngineState::NotInstalled;
-                    return Err("slimdock Micro-VM is not installed yet".to_string());
-                }
-                EngineState::Stopped | EngineState::Sleeping | EngineState::Error(_) => {
-                    *self.engine_state.write().await = EngineState::Starting;
-                    match backend.start(&cfg).await {
-                        Ok(()) => {
-                            *self.engine_state.write().await = EngineState::Running;
-                            return Ok(());
-                        }
-                        Err(e) => {
-                            *self.engine_state.write().await = EngineState::Error(e.clone());
-                            return Err(e);
-                        }
+        let backend = active_backend();
+        let st = backend.status(&cfg).await?;
+        match st {
+            EngineState::Running => {
+                *self.engine_state.write().await = EngineState::Running;
+                Ok(())
+            }
+            EngineState::NotInstalled => {
+                *self.engine_state.write().await = EngineState::NotInstalled;
+                Err("Container runtime is not installed yet".to_string())
+            }
+            EngineState::Stopped | EngineState::Sleeping | EngineState::Error(_) => {
+                *self.engine_state.write().await = EngineState::Starting;
+                match backend.start(&cfg).await {
+                    Ok(()) => {
+                        *self.engine_state.write().await = EngineState::Running;
+                        Ok(())
+                    }
+                    Err(e) => {
+                        *self.engine_state.write().await = EngineState::Error(e.clone());
+                        Err(e)
                     }
                 }
-                EngineState::Starting | EngineState::Provisioning => {
-                    return Ok(());
-                }
             }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = cfg;
-            Ok(())
+            EngineState::Starting | EngineState::Provisioning => Ok(()),
         }
     }
 }
@@ -196,16 +216,122 @@ pub fn spawn_proxy_and_watchdog(state: Arc<AppState>) {
         tokio::spawn(async move {
             AppState::ensure_default_pipe_listener(st_default).await;
         });
+    }
 
-        let st_watchdog = state.clone();
+    #[cfg(target_os = "macos")]
+    {
+        let st_unix = state.clone();
         tokio::spawn(async move {
-            run_auto_sleep_watchdog(st_watchdog).await;
+            run_macos_unix_proxy(st_unix).await;
         });
     }
-    #[cfg(not(target_os = "windows"))]
+
+    #[cfg(target_os = "linux")]
     {
-        let _ = state;
+        let sock = crate::engine::linux::resolve_docker_socket();
+        state
+            .primary_listening
+            .store(crate::engine::linux::socket_reachable(&sock), Ordering::Relaxed);
     }
+
+    let st_watchdog = state;
+    tokio::spawn(async move {
+        run_auto_sleep_watchdog(st_watchdog).await;
+    });
+}
+
+#[cfg(target_os = "macos")]
+async fn run_macos_unix_proxy(state: Arc<AppState>) {
+    use tokio::net::UnixListener;
+
+    let sock_path = crate::engine::macos::slimdock_proxy_socket_path();
+    if let Some(parent) = sock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if sock_path.exists() {
+        let _ = std::fs::remove_file(&sock_path);
+    }
+
+    let listener = match UnixListener::bind(&sock_path) {
+        Ok(l) => {
+            state.primary_listening.store(true, Ordering::Relaxed);
+            *state.default_pipe_note.write().await =
+                Some("Run `docker context use slimdock` or export DOCKER_HOST".to_string());
+            l
+        }
+        Err(e) => {
+            tracing::error!("Failed to bind macOS proxy socket {:?}: {e}", sock_path);
+            return;
+        }
+    };
+
+    loop {
+        match listener.accept().await {
+            Ok((client_stream, _)) => {
+                let st = state.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = handle_unix_proxy_connection(client_stream, st).await {
+                        tracing::debug!("macOS unix proxy session ended: {e}");
+                    }
+                });
+            }
+            Err(e) => {
+                tracing::warn!("macOS unix proxy accept error: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn handle_unix_proxy_connection(
+    mut client: tokio::net::UnixStream,
+    state: Arc<AppState>,
+) -> Result<(), String> {
+    use tokio::io::{self, AsyncWriteExt};
+    use tokio::net::UnixStream;
+
+    state.active_connections.fetch_add(1, Ordering::Relaxed);
+    struct ConnGuard(Arc<AppState>);
+    impl Drop for ConnGuard {
+        fn drop(&mut self) {
+            self.0.touch_activity();
+            self.0.active_connections.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    let _conn_guard = ConnGuard(state.clone());
+
+    state
+        .ensure_awake()
+        .await
+        .map_err(|e| format!("Engine wake failed: {e}"))?;
+
+    let cfg = state.config.read().await.clone();
+    let upstream_path = crate::engine::macos::resolve_upstream_socket(&cfg);
+    let mut upstream = UnixStream::connect(&upstream_path)
+        .await
+        .map_err(|e| format!("Failed to connect upstream socket {:?}: {e}", upstream_path))?;
+
+    let (mut client_read, mut client_write) = client.split();
+    let (mut up_read, mut up_write) = upstream.split();
+
+    let mut to_up = std::pin::pin!(async {
+        let _ = io::copy(&mut client_read, &mut up_write).await;
+        let _ = up_write.shutdown().await;
+    });
+    let mut from_up = std::pin::pin!(async {
+        let _ = io::copy(&mut up_read, &mut client_write).await;
+        let _ = client_write.shutdown().await;
+    });
+
+    tokio::select! {
+        _ = &mut to_up => {
+            let _ = tokio::time::timeout(Duration::from_secs(10), &mut from_up).await;
+        }
+        _ = &mut from_up => {}
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -383,13 +509,16 @@ async fn handle_pipe_connection(
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 async fn run_auto_sleep_watchdog(state: Arc<AppState>) {
     let mut interval = tokio::time::interval(Duration::from_secs(30));
     loop {
         interval.tick().await;
         let cfg = state.config.read().await.clone();
-        if !matches!(cfg.engine_mode, EngineMode::ManagedAlpine) || cfg.auto_sleep_minutes == 0 {
+        let sleep_supported = matches!(
+            cfg.engine_mode,
+            EngineMode::ManagedAlpine | EngineMode::NativeLinux
+        );
+        if !sleep_supported || cfg.auto_sleep_minutes == 0 {
             continue;
         }
 
@@ -418,13 +547,13 @@ async fn run_auto_sleep_watchdog(state: Arc<AppState>) {
             }
         }
 
-        let _ = WslBackend.sleep(&cfg).await;
+        let _ = active_backend().sleep(&cfg).await;
         state.reset_docker_client().await;
         *state.engine_state.write().await = EngineState::Sleeping;
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
     use crate::engine::wsl::get_vhdx_info;

@@ -129,6 +129,10 @@ export function SetupWizard({
     }
   }
 
+  const platform = envStatus.platform ?? "windows";
+  const isMac = platform === "macos";
+  const isLinux = platform === "linux";
+
   const cliReady =
     envStatus.docker_cli_installed && envStatus.docker_compose_installed;
   const engineReady =
@@ -147,8 +151,11 @@ export function SetupWizard({
                 SlimDock Zero-to-Docker Auto-Setup
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Automatically installs WSL2, anti-bloat `.wslconfig`, Alpine
-                Micro-VM & Windows Docker CLI
+                {isMac
+                  ? "Automatically sets up Lima (Apple VZ), Docker Engine VM, CLI & Context"
+                  : isLinux
+                  ? "Automatically installs Native Docker Engine & anti-bloat /etc/docker/daemon.json"
+                  : "Automatically installs WSL2, anti-bloat `.wslconfig`, Alpine Micro-VM & Windows Docker CLI"}
               </p>
             </div>
           </div>
@@ -194,12 +201,22 @@ export function SetupWizard({
           <div className="space-y-2.5">
             <CheckRow
               icon={<Cpu className="w-4 h-4" />}
-              title="1. Windows Subsystem for Linux (WSL2)"
+              title={
+                isMac
+                  ? "1. Apple Virtualization.framework (Lima)"
+                  : isLinux
+                  ? "1. Native Linux Kernel (Zero-VM)"
+                  : "1. Windows Subsystem for Linux (WSL2)"
+              }
               ok={envStatus.wsl2_ready}
               warn={envStatus.needs_reboot}
               detail={
                 envStatus.wsl2_ready
-                  ? envStatus.wsl_version_info ?? "WSL2 kernel ready"
+                  ? envStatus.wsl_version_info ?? "Runtime ready"
+                  : isMac
+                  ? envStatus.wsl_installed
+                    ? "Lima (`limactl`) not installed yet (will install via Homebrew)"
+                    : "Homebrew (`brew`) & Lima (`limactl`) required"
                   : envStatus.needs_reboot
                   ? "Enabled — reboot Windows to activate"
                   : envStatus.wsl_installed
@@ -210,10 +227,22 @@ export function SetupWizard({
 
             <CheckRow
               icon={<ShieldAlert className="w-4 h-4" />}
-              title="2. Anti-Bloat .wslconfig (RAM Cap & Sparse VHD)"
+              title={
+                isMac
+                  ? "2. Anti-Bloat VM Sizing (25% RAM Cap & APFS Sparse)"
+                  : isLinux
+                  ? "2. Anti-Bloat /etc/docker/daemon.json Hygiene"
+                  : "2. Anti-Bloat .wslconfig (RAM Cap & Sparse VHD)"
+              }
               ok={envStatus.wslconfig_optimized}
               detail={
-                envStatus.wslconfig_optimized
+                isMac
+                  ? `Targets ${envStatus.recommended_ram_gb} GB cap (25% of ${envStatus.host_ram_gb} GB host RAM) + APFS sparse disk`
+                  : isLinux
+                  ? envStatus.wslconfig_optimized
+                    ? "Configured (10m × 3 log rotation + BuildKit GC)"
+                    : "Will configure 10m × 3 log rotation & 2GB BuildKit GC in /etc/docker/daemon.json"
+                  : envStatus.wslconfig_optimized
                   ? `Optimized (Sparse VHD + gradual reclaim · Host ${envStatus.host_ram_gb} GB)`
                   : `Will configure ${envStatus.recommended_ram_gb} GB cap (25% of ${envStatus.host_ram_gb} GB host RAM) + Sparse VHD`
               }
@@ -221,10 +250,26 @@ export function SetupWizard({
 
             <CheckRow
               icon={<DownloadCloud className="w-4 h-4" />}
-              title="3. Docker Engine (Alpine Micro-VM)"
+              title={
+                isMac
+                  ? "3. Docker Engine (Apple VZ Micro-VM)"
+                  : isLinux
+                  ? "3. Native Docker Engine (dockerd & socket)"
+                  : "3. Docker Engine (Alpine Micro-VM)"
+              }
               ok={engineReady}
               detail={
-                envStatus.has_managed_vm
+                isMac
+                  ? envStatus.has_managed_vm
+                    ? "Dedicated 'slimdock' Apple VZ VM installed"
+                    : envStatus.existing_docker_distros.length > 0
+                    ? `Detected existing Docker runtime: ${envStatus.existing_docker_distros.join(", ")}`
+                    : "Will provision lightweight Lima Apple VZ VM with Docker + fstrim"
+                  : isLinux
+                  ? envStatus.has_managed_vm
+                    ? "Docker Engine (`dockerd`) installed"
+                    : "Will install Docker Engine + Compose + Buildx via pkexec"
+                  : envStatus.has_managed_vm
                   ? "Dedicated 'slimdock' Alpine Micro-VM installed"
                   : envStatus.existing_docker_distros.length > 0
                   ? `Found existing Docker in WSL2: ${envStatus.existing_docker_distros.join(", ")}`
@@ -234,15 +279,25 @@ export function SetupWizard({
 
             <CheckRow
               icon={<Terminal className="w-4 h-4" />}
-              title="4. Windows Docker CLI, Compose & PATH"
+              title={
+                isMac
+                  ? "4. macOS Docker CLI, Compose & Context"
+                  : isLinux
+                  ? "4. Linux Docker CLI & Compose v2"
+                  : "4. Windows Docker CLI, Compose & PATH"
+              }
               ok={cliReady}
               detail={
                 cliReady
-                  ? `${envStatus.docker_cli_path ?? "docker.exe"} · Compose ${
+                  ? `${envStatus.docker_cli_path ?? "docker"} · Compose ${
                       envStatus.docker_compose_installed ? "OK" : "missing"
                     } · Buildx ${
                       envStatus.docker_buildx_installed ? "OK" : "optional"
                     }`
+                  : isMac
+                  ? "Will install docker, docker-compose & docker-buildx via Homebrew"
+                  : isLinux
+                  ? "Will install docker-compose-v2 & docker-buildx-plugin"
                   : "Will install official docker.exe, docker-compose.exe & docker-buildx.exe to User PATH"
               }
             />
@@ -293,7 +348,13 @@ export function SetupWizard({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 disabled:opacity-50"
               >
                 <DownloadCloud className="w-4 h-4" />
-                {busy ? "Installing WSL2..." : "Auto-Install WSL2 (Admin UAC)"}
+                {busy
+                  ? isMac
+                    ? "Installing Lima..."
+                    : "Installing WSL2..."
+                  : isMac
+                  ? "Auto-Install Lima & CLI (Homebrew)"
+                  : "Auto-Install WSL2 (Admin UAC)"}
               </button>
             )}
 
@@ -310,26 +371,31 @@ export function SetupWizard({
 
             {envStatus.recommended_action === "ProvisionAll" && (
               <>
-                {envStatus.existing_docker_distros.length > 0 && (
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      handleAttachExistingAndInstallCli(
-                        envStatus.existing_docker_distros[0]
-                      )
-                    }
-                    className="px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-50"
-                  >
-                    Attach to {envStatus.existing_docker_distros[0]} + Install CLI
-                  </button>
-                )}
+                {platform === "windows" &&
+                  envStatus.existing_docker_distros.length > 0 && (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        handleAttachExistingAndInstallCli(
+                          envStatus.existing_docker_distros[0]
+                        )
+                      }
+                      className="px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-50"
+                    >
+                      Attach to {envStatus.existing_docker_distros[0]} + Install CLI
+                    </button>
+                  )}
                 <button
                   disabled={busy}
                   onClick={() => handleProvisionAll(true, !cliReady)}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 disabled:opacity-50"
                 >
                   <Sparkles className="w-4 h-4" />
-                  {busy ? "Setting Up..." : "1-Click Auto-Setup Everything"}
+                  {busy
+                    ? "Setting Up..."
+                    : isLinux
+                    ? "1-Click Setup & Optimize Docker (pkexec)"
+                    : "1-Click Auto-Setup Everything"}
                 </button>
               </>
             )}
@@ -343,6 +409,10 @@ export function SetupWizard({
                 <Terminal className="w-4 h-4" />
                 {busy
                   ? "Installing Docker CLI..."
+                  : isMac
+                  ? "Install macOS Docker CLI & Compose"
+                  : isLinux
+                  ? "Install Linux Compose & Hygiene"
                   : "Auto-Install Windows Docker CLI & Compose"}
               </button>
             )}

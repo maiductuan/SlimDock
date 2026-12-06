@@ -6,10 +6,30 @@ This guide covers installing SlimDock from scratch on a clean Windows machine, a
 
 ## 1. System Requirements
 
-- **OS**: Windows 10 (64-bit, build `19041` or later) or Windows 11 (64-bit).
-- **Hardware**: CPU virtualization (`Intel VT-x` / `AMD-V`) enabled in BIOS/UEFI.
-- **Network**: Internet access during initial setup to download the Alpine Linux minirootfs (~3.5 MB), Docker Engine packages (`apk`), and Windows Docker CLI binaries.
-- **Privileges**: Administrator approval (UAC) is only needed **once** if WSL2 is not yet enabled on the PC. Provisioning the Alpine Micro-VM, installing the Windows CLI, and daily usage run with standard user privileges.
+- **Windows**: Windows 10 (64-bit, build `19041`+) or Windows 11 (64-bit) with CPU virtualization (`VT-x` / `AMD-V`) enabled in BIOS/UEFI.
+- **macOS**: macOS 13+ (Apple Silicon `arm64` or Intel `x86_64`) with [Homebrew](https://brew.sh) installed for 1-click Lima + Docker CLI provisioning.
+- **Linux**: Any modern systemd-based distribution (`Ubuntu`, `Debian`, `Fedora`, `Arch`) with `pkexec` (Polkit) or rootless Docker.
+- **Network**: Internet access during initial setup to download the VM rootfs/packages and CLI binaries.
+- **Privileges**: Administrator approval (UAC on Windows / `pkexec` on Linux) is only needed when installing system components (`WSL2` or `docker.io` / `/etc/docker/daemon.json`). Daily usage runs as a standard user.
+
+---
+
+## 2. macOS & Linux Quick Setup
+
+### macOS (Apple `Virtualization.framework` via Lima)
+1. Open **SlimDock**. If `limactl` or `docker` CLI is missing, the Setup Wizard runs `brew install lima docker docker-compose docker-buildx` automatically.
+2. Click **1-Click Auto-Setup Everything** to provision the `slimdock` Apple VZ VM (`vmType: vz`, `virtiofs`, Rosetta on Apple Silicon, RAM capped at 25% of host RAM clamped to `2–6 GB`, anti-bloat `/etc/docker/daemon.json`) and set `docker context use slimdock`.
+3. In Terminal:
+   ```bash
+   docker context use slimdock
+   docker ps
+   ```
+   *(If you already run **Colima**, **OrbStack**, or **Rancher Desktop**, you can attach to their socket under **Engine & VM**.)*
+
+### Linux (Native Docker Engine)
+1. Open **SlimDock**. On first launch, SlimDock probes `/var/run/docker.sock` (or `$XDG_RUNTIME_DIR/docker.sock` for rootless Docker) and checks `/etc/docker/daemon.json` hygiene.
+2. Click **1-Click Setup & Optimize Docker (`pkexec`)** to install `docker` + `docker-compose-v2` + `docker-buildx-plugin` (if missing), add your user to the `docker` group, merge anti-bloat log rotation (`10m × 3`) and BuildKit GC (`2GB`) into `/etc/docker/daemon.json`, and enable `docker.socket` + `docker.service`.
+3. Auto-Sleep on Linux stops `docker.service` while keeping `docker.socket` active so systemd wakes Docker automatically on the next `docker` command!
 
 ---
 

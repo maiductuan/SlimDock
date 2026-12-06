@@ -1,4 +1,4 @@
-use crate::engine::AppConfig;
+use crate::engine::{current_platform, current_platform_label, AppConfig};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
@@ -13,6 +13,8 @@ pub enum BootstrapAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvironmentStatus {
+    pub platform: String,
+    pub platform_label: String,
     pub wsl_installed: bool,
     pub wsl2_ready: bool,
     pub wsl_version_info: Option<String>,
@@ -515,6 +517,8 @@ mod imp {
         );
 
         EnvironmentStatus {
+            platform: current_platform().to_string(),
+            platform_label: current_platform_label().to_string(),
             wsl_installed,
             wsl2_ready,
             wsl_version_info,
@@ -969,12 +973,517 @@ if ($LASTEXITCODE -ne 0) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::*;
+    use crate::engine::linux::{
+        build_linux_daemon_json, build_xdg_autostart_desktop, command_exists,
+        detect_host_ram_gb, is_daemon_json_hygienic, resolve_docker_socket, socket_reachable,
+    };
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use tokio::process::Command as AsyncCommand;
+
+    fn autostart_desktop_path() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| {
+                dirs::home_dir()
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join(".config")
+            })
+            .join("autostart")
+            .join("slimdock.desktop")
+    }
+
+    fn find_docker_path() -> Option<String> {
+        let out = Command::new("which").arg("docker").output().ok()?;
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    fn check_docker_subcmd(sub: &str) -> bool {
+        Command::new("docker")
+            .args([sub, "version"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    pub fn check_environment_status(config: &AppConfig) -> EnvironmentStatus {
+        let host_ram_gb = detect_host_ram_gb();
+        let recommended_ram_gb = recommended_wsl_ram_gb(host_ram_gb);
+        let has_dockerd = command_exists("dockerd");
+        let docker_cli_path = find_docker_path();
+        let docker_cli_installed = docker_cli_path.is_some();
+        let docker_compose_installed = docker_cli_installed && check_docker_subcmd("compose");
+        let docker_buildx_installed = docker_cli_installed && check_docker_subcmd("buildx");
+        let daemon_hygienic = is_daemon_json_hygienic();
+        let sock = resolve_docker_socket();
+        let sock_ready = socket_reachable(&sock);
+
+        let mut issues = Vec::new();
+        if !has_dockerd {
+            issues.push("Docker Engine (`dockerd`) is not installed on this Linux machine.".to_string());
+        } else if !sock_ready {
+            issues.push(format!(
+                "Docker socket `{}` is not active or accessible by the current user.",
+                sock.to_string_lossy()
+            ));
+        }
+        if !daemon_hygienic {
+            issues.push(
+                "/etc/docker/daemon.json is missing anti-bloat log rotation & BuildKit GC defaults."
+                    .to_string(),
+            );
+        }
+        if !docker_compose_installed {
+            issues.push("Docker Compose v2 plugin (`docker compose`) is missing.".to_string());
+        }
+
+        let recommended_action = if !has_dockerd || !daemon_hygienic || !docker_cli_installed {
+            BootstrapAction::ProvisionAll
+        } else if !docker_compose_installed {
+            BootstrapAction::InstallCliOnly
+        } else {
+            BootstrapAction::Ready
+        };
+
+        EnvironmentStatus {
+            platform: current_platform().to_string(),
+            platform_label: current_platform_label().to_string(),
+            wsl_installed: true,
+            wsl2_ready: true,
+            wsl_version_info: Some("Linux Native Kernel (Zero-VM)".to_string()),
+            needs_reboot: false,
+            pending_setup_after_reboot: config.pending_setup_after_reboot,
+            has_managed_vm: has_dockerd,
+            existing_docker_distros: vec![],
+            wslconfig_exists: daemon_hygienic,
+            wslconfig_optimized: daemon_hygienic,
+            host_ram_gb,
+            recommended_ram_gb,
+            docker_cli_installed,
+            docker_cli_path,
+            docker_compose_installed,
+            docker_buildx_installed,
+            slimdock_bin_in_path: docker_cli_installed,
+            recommended_action,
+            issues,
+        }
+    }
+
+    pub async fn install_wsl2_elevated(
+        _app: Option<&AppHandle>,
+    ) -> Result<WslInstallOutcome, String> {
+        Ok(WslInstallOutcome {
+            wsl2_ready: true,
+            needs_reboot: false,
+            message: "Native Linux kernel does not require WSL2.".to_string(),
+        })
+    }
+
+    pub async fn install_windows_docker_cli(
+        app: Option<&AppHandle>,
+        _force: bool,
+    ) -> Result<CliInstallResult, String> {
+        let status = run_auto_setup(app, &AppConfig::default(), false, true, false).await?;
+        Ok(CliInstallResult {
+            docker_exe_path: status.docker_cli_path.unwrap_or_else(|| "docker".to_string()),
+            compose_installed: status.docker_compose_installed,
+            buildx_installed: status.docker_buildx_installed,
+            path_updated: false,
+            warnings: vec![],
+        })
+    }
+
+    pub async fn run_auto_setup(
+        app: Option<&AppHandle>,
+        config: &AppConfig,
+        _install_vm: bool,
+        _install_cli: bool,
+        _force_cli: bool,
+    ) -> Result<EnvironmentStatus, String> {
+        emit_setup_progress(
+            app,
+            "linux",
+            1,
+            3,
+            "Preparing anti-bloat /etc/docker/daemon.json configuration...",
+        );
+
+        let existing_daemon = fs::read_to_string("/etc/docker/daemon.json").ok();
+        let merged_json = build_linux_daemon_json(
+            existing_daemon.as_deref(),
+            &config.log_max_size,
+            &config.log_max_file,
+            &config.buildkit_gc_keep_storage,
+        )?;
+
+        let current_user = std::env::var("USER").unwrap_or_default();
+        let tmp_json = std::env::temp_dir().join("slimdock-daemon.json");
+        fs::write(&tmp_json, &merged_json)
+            .map_err(|e| format!("Failed to write temp daemon.json: {e}"))?;
+
+        let tmp_str = tmp_json.to_string_lossy().replace('\'', "'\"'\"'");
+        let user_esc = current_user.replace('\'', "");
+        let install_script = format!(
+            r#"set -e
+if ! command -v dockerd >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update && apt-get install -y docker.io docker-compose-v2 docker-buildx-plugin || true
+  fi
+  if ! command -v dockerd >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+    curl -fsSL https://get.docker.com | sh
+  fi
+fi
+mkdir -p /etc/docker
+cp '{tmp_str}' /etc/docker/daemon.json
+chmod 644 /etc/docker/daemon.json
+if [ -n '{user_esc}' ] && getent group docker >/dev/null 2>&1; then
+  usermod -aG docker '{user_esc}' || true
+fi
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl enable docker.socket docker.service || true
+  systemctl restart docker.socket docker.service || systemctl start docker
+elif command -v service >/dev/null 2>&1; then
+  service docker restart || service docker start
+fi
+"#
+        );
+
+        emit_setup_progress(
+            app,
+            "linux",
+            2,
+            3,
+            "Requesting Administrator permission (pkexec) to configure Docker Engine...",
+        );
+
+        let out = AsyncCommand::new("pkexec")
+            .args(["sh", "-c", &install_script])
+            .output()
+            .await
+            .map_err(|e| format!("Failed to launch pkexec: {e}"))?;
+        let _ = fs::remove_file(&tmp_json);
+
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "Privilege prompt cancelled or Linux Docker setup failed.".to_string()
+            } else {
+                format!("Linux Docker setup failed: {err}")
+            });
+        }
+
+        emit_setup_progress(app, "linux", 3, 3, "Verifying Linux Docker Engine...");
+        let cfg_clone = config.clone();
+        tokio::task::spawn_blocking(move || check_environment_status(&cfg_clone))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))
+    }
+
+    pub fn get_launch_at_startup() -> bool {
+        autostart_desktop_path().exists()
+    }
+
+    pub fn set_launch_at_startup(enable: bool) -> Result<(), String> {
+        let path = autostart_desktop_path();
+        if enable {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create autostart dir: {e}"))?;
+            }
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to locate SlimDock executable: {e}"))?;
+            let content = build_xdg_autostart_desktop(&exe.to_string_lossy());
+            fs::write(&path, content)
+                .map_err(|e| format!("Failed to write autostart desktop entry: {e}"))
+        } else {
+            if path.exists() {
+                let _ = fs::remove_file(&path);
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::*;
+    use crate::engine::macos::{
+        build_launch_agent_plist, command_exists, detect_external_sockets, detect_host_ram_gb,
+        find_bin_path, lima_instance_exists, provision_lima_vm, slimdock_proxy_socket_path,
+    };
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use tokio::process::Command as AsyncCommand;
+
+    fn launch_agent_plist_path() -> PathBuf {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Library")
+            .join("LaunchAgents")
+            .join("com.slimdock.desktop.plist")
+    }
+
+    fn check_docker_subcmd(docker_bin: Option<&str>, sub: &str) -> bool {
+        let Some(exe) = docker_bin else {
+            return false;
+        };
+        Command::new(exe)
+            .args([sub, "version"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn lima_version_string() -> Option<String> {
+        let bin = find_bin_path("limactl")?;
+        let out = Command::new(bin).arg("--version").output().ok()?;
+        if out.status.success() {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return Some(format!("Apple Virtualization.framework · {s}"));
+            }
+        }
+        Some("Apple Virtualization.framework (Lima)".to_string())
+    }
+
+    pub fn check_environment_status(config: &AppConfig) -> EnvironmentStatus {
+        let host_ram_gb = detect_host_ram_gb();
+        let recommended_ram_gb = recommended_wsl_ram_gb(host_ram_gb);
+        let has_brew = command_exists("brew");
+        let has_lima = command_exists("limactl");
+        let wsl_version_info = lima_version_string();
+        let has_managed_vm = has_lima && lima_instance_exists();
+        let external: Vec<String> = detect_external_sockets()
+            .into_iter()
+            .map(|(label, path)| format!("{label} ({})", path.to_string_lossy()))
+            .collect();
+
+        let docker_cli_path = find_bin_path("docker").map(|p| p.to_string_lossy().to_string());
+        let docker_cli_installed = docker_cli_path.is_some();
+        let docker_compose_installed =
+            command_exists("docker-compose") || check_docker_subcmd(docker_cli_path.as_deref(), "compose");
+        let docker_buildx_installed = check_docker_subcmd(docker_cli_path.as_deref(), "buildx");
+
+        let mut issues = Vec::new();
+        if !has_brew && !has_lima {
+            issues.push(
+                "Homebrew (`brew`) and Lima (`limactl`) are not installed yet on this Mac."
+                    .to_string(),
+            );
+        } else if !has_lima {
+            issues.push("Lima (`limactl`) for Apple Virtualization.framework is not installed.".to_string());
+        }
+        if has_lima && !has_managed_vm && external.is_empty() {
+            issues.push(
+                "No Docker VM found. SlimDock will provision a lightweight Apple VZ Micro-VM."
+                    .to_string(),
+            );
+        }
+        if !docker_cli_installed {
+            issues.push("Docker CLI (`docker`) is not installed.".to_string());
+        }
+        if !docker_compose_installed {
+            issues.push("Docker Compose (`docker-compose` / `docker compose`) is missing.".to_string());
+        }
+
+        let recommended_action = if !has_lima {
+            BootstrapAction::InstallWsl2
+        } else if !has_managed_vm && external.is_empty() {
+            BootstrapAction::ProvisionAll
+        } else if !docker_cli_installed || !docker_compose_installed {
+            BootstrapAction::InstallCliOnly
+        } else {
+            BootstrapAction::Ready
+        };
+
+        EnvironmentStatus {
+            platform: current_platform().to_string(),
+            platform_label: current_platform_label().to_string(),
+            wsl_installed: has_brew || has_lima,
+            wsl2_ready: has_lima,
+            wsl_version_info,
+            needs_reboot: false,
+            pending_setup_after_reboot: config.pending_setup_after_reboot,
+            has_managed_vm,
+            existing_docker_distros: external,
+            wslconfig_exists: true,
+            wslconfig_optimized: true,
+            host_ram_gb,
+            recommended_ram_gb,
+            docker_cli_installed,
+            docker_cli_path,
+            docker_compose_installed,
+            docker_buildx_installed,
+            slimdock_bin_in_path: docker_cli_installed,
+            recommended_action,
+            issues,
+        }
+    }
+
+    pub async fn install_wsl2_elevated(
+        app: Option<&AppHandle>,
+    ) -> Result<WslInstallOutcome, String> {
+        let Some(brew) = find_bin_path("brew") else {
+            return Err(
+                "Homebrew is required to auto-install Lima & Docker CLI on macOS. Install Homebrew from https://brew.sh and click Re-Check."
+                    .to_string(),
+            );
+        };
+
+        emit_setup_progress(
+            app,
+            "macos-brew",
+            1,
+            2,
+            "Installing Lima (Apple Virtualization.framework) & Docker CLI via Homebrew...",
+        );
+
+        let out = AsyncCommand::new(&brew)
+            .args(["install", "lima", "docker", "docker-compose", "docker-buildx"])
+            .output()
+            .await
+            .map_err(|e| format!("Failed to run brew install: {e}"))?;
+
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(format!("Homebrew install failed: {err}"));
+        }
+
+        emit_setup_progress(app, "macos-brew", 2, 2, "Lima & Docker CLI installed.");
+        Ok(WslInstallOutcome {
+            wsl2_ready: true,
+            needs_reboot: false,
+            message: "Lima (Apple VZ) and Docker CLI installed cleanly via Homebrew!".to_string(),
+        })
+    }
+
+    pub async fn install_windows_docker_cli(
+        app: Option<&AppHandle>,
+        _force: bool,
+    ) -> Result<CliInstallResult, String> {
+        let Some(brew) = find_bin_path("brew") else {
+            return Err("Homebrew (`brew`) not found. Install Homebrew from https://brew.sh first.".to_string());
+        };
+        emit_setup_progress(
+            app,
+            "cli",
+            1,
+            2,
+            "Installing Docker CLI, Compose & Buildx via Homebrew...",
+        );
+        let out = AsyncCommand::new(&brew)
+            .args(["install", "docker", "docker-compose", "docker-buildx"])
+            .output()
+            .await
+            .map_err(|e| format!("brew install failed: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("brew install failed: {err}"));
+        }
+
+        emit_setup_progress(app, "cli", 2, 2, "Configuring slimdock Docker context...");
+        if let Some(docker_bin) = find_bin_path("docker") {
+            let proxy_sock = slimdock_proxy_socket_path();
+            let host_uri = format!("host=unix://{}", proxy_sock.to_string_lossy());
+            let _ = AsyncCommand::new(&docker_bin)
+                .args(["context", "create", "slimdock", "--docker", &host_uri])
+                .output()
+                .await;
+            let _ = AsyncCommand::new(&docker_bin)
+                .args(["context", "use", "slimdock"])
+                .output()
+                .await;
+        }
+
+        let cfg_clone = AppConfig::default();
+        let st = tokio::task::spawn_blocking(move || check_environment_status(&cfg_clone))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))?;
+
+        Ok(CliInstallResult {
+            docker_exe_path: st.docker_cli_path.unwrap_or_else(|| "docker".to_string()),
+            compose_installed: st.docker_compose_installed,
+            buildx_installed: st.docker_buildx_installed,
+            path_updated: false,
+            warnings: vec![],
+        })
+    }
+
+    pub async fn run_auto_setup(
+        app: Option<&AppHandle>,
+        config: &AppConfig,
+        install_vm: bool,
+        install_cli: bool,
+        _force_cli: bool,
+    ) -> Result<EnvironmentStatus, String> {
+        if !command_exists("limactl") || (install_cli && !command_exists("docker")) {
+            install_wsl2_elevated(app).await?;
+        }
+
+        if install_vm {
+            emit_setup_progress(
+                app,
+                "vm",
+                2,
+                3,
+                "Provisioning slimdock Apple VZ Micro-VM via Lima...",
+            );
+            provision_lima_vm(app, config, false).await?;
+        }
+
+        let cfg_clone = config.clone();
+        tokio::task::spawn_blocking(move || check_environment_status(&cfg_clone))
+            .await
+            .map_err(|e| format!("Task join error: {e}"))
+    }
+
+    pub fn get_launch_at_startup() -> bool {
+        launch_agent_plist_path().exists()
+    }
+
+    pub fn set_launch_at_startup(enable: bool) -> Result<(), String> {
+        let path = launch_agent_plist_path();
+        if enable {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create LaunchAgents dir: {e}"))?;
+            }
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to locate SlimDock executable: {e}"))?;
+            let plist = build_launch_agent_plist(&exe.to_string_lossy());
+            fs::write(&path, plist)
+                .map_err(|e| format!("Failed to write LaunchAgent plist: {e}"))
+        } else {
+            if path.exists() {
+                let _ = fs::remove_file(&path);
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 mod imp {
     use super::*;
 
     pub fn check_environment_status(config: &AppConfig) -> EnvironmentStatus {
         EnvironmentStatus {
+            platform: current_platform().to_string(),
+            platform_label: current_platform_label().to_string(),
             wsl_installed: false,
             wsl2_ready: false,
             wsl_version_info: None,
@@ -999,14 +1508,14 @@ mod imp {
     pub async fn install_wsl2_elevated(
         _app: Option<&AppHandle>,
     ) -> Result<WslInstallOutcome, String> {
-        Err("WSL2 auto-install is Windows-only".to_string())
+        Err("Unsupported OS".to_string())
     }
 
     pub async fn install_windows_docker_cli(
         _app: Option<&AppHandle>,
         _force: bool,
     ) -> Result<CliInstallResult, String> {
-        Err("Windows Docker CLI installer is Windows-only".to_string())
+        Err("Unsupported OS".to_string())
     }
 
     pub async fn run_auto_setup(
@@ -1016,7 +1525,7 @@ mod imp {
         _install_cli: bool,
         _force_cli: bool,
     ) -> Result<EnvironmentStatus, String> {
-        Err("Auto-setup is currently Windows-only".to_string())
+        Err("Unsupported OS".to_string())
     }
 
     pub fn get_launch_at_startup() -> bool {
@@ -1024,7 +1533,7 @@ mod imp {
     }
 
     pub fn set_launch_at_startup(_enable: bool) -> Result<(), String> {
-        Err("Windows startup integration is Windows-only".to_string())
+        Err("Unsupported OS".to_string())
     }
 }
 

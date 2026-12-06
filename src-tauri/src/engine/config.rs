@@ -46,6 +46,18 @@ pub fn load_app_config() -> AppConfig {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        if !crate::engine::macos::lima_instance_exists() {
+            if let Some((_, sock_path)) = crate::engine::macos::detect_external_sockets()
+                .into_iter()
+                .find(|(_, p)| crate::engine::macos::is_socket_reachable(p))
+            {
+                cfg.engine_mode = EngineMode::ExternalSocket(sock_path.to_string_lossy().to_string());
+            }
+        }
+    }
+
     let _ = save_app_config(&cfg);
     cfg
 }

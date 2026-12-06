@@ -133,12 +133,13 @@ When provisioning the `slimdock` Micro-VM:
 
 ---
 
-## 7. Cross-Platform `RuntimeBackend` Trait
+## 7. Cross-Platform `RuntimeBackend` Implementations
 
-`src-tauri/src/engine/mod.rs` defines the `RuntimeBackend` trait (`active_distro_name`, `status`, `start`, `stop`, `sleep`, `reclaim_disk`):
-- **Windows**: `WslBackend` (`wsl.rs`) — production ready.
-- **Linux**: `LinuxNativeBackend` (`linux.rs`) — `/var/run/docker.sock` scaffold.
-- **macOS**: `MacVzBackend` (`macos.rs`) — Apple `Virtualization.framework` scaffold.
+`src-tauri/src/engine/mod.rs` defines the `RuntimeBackend` trait (`active_distro_name`, `status`, `start`, `stop`, `sleep`, `reclaim_disk`) dispatched via `active_backend()`:
+
+- **Windows (`WslBackend` in `engine/wsl.rs`)**: Manages the `slimdock` Alpine WSL2 Micro-VM or attached WSL2 distros (`WslDistro`), Named Pipe Proxy (`\\.\pipe\slimdock_engine` / `\\.\pipe\docker_engine`), NTFS Sparse VHD, `fstrim -v /`, and Registry startup (`HKCU\...\Run`).
+- **macOS (`MacVzBackend` in `engine/macos.rs`)**: Manages a Lima Apple `Virtualization.framework` (`vmType: vz`, `virtiofs`, Rosetta) Micro-VM or attached external sockets (Colima/OrbStack/Rancher Desktop), Unix domain socket Wake-on-Connect proxy (`~/.slimdock/docker.sock` → `~/.lima/slimdock/sock/docker.sock`) with half-close draining, APFS sparse block accounting (`st_blocks * 512`) + `fstrim -v /`, and `~/Library/LaunchAgents/com.slimdock.desktop.plist`.
+- **Linux (`LinuxNativeBackend` in `engine/linux.rs`)**: Connects natively to `/var/run/docker.sock` or rootless `$XDG_RUNTIME_DIR/docker.sock`, uses `systemctl`/`pkexec` for start/stop, leverages systemd socket-activation Sleep (stops `docker.service` while keeping `docker.socket` alive), merges `/etc/docker/daemon.json` safely, and writes `~/.config/autostart/slimdock.desktop`.
 
 ---
 

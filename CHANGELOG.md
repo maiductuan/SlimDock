@@ -20,5 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - 30-second Auto-Sleep Watchdog that terminates the `slimdock` Micro-VM only when idle, zero CLI connections are active, and zero containers are running.
 - **UI & Observability**:
   - **Dashboard**, **Containers** (Compose grouping, batch Start/Stop/Restart App, clickable port URL copy, Logs + Copy, Exec, Inspect JSON), **Images** (search, live Pull progress, Force Remove, **Image Details** drawer with Overview, Layers bloat analyzer & Inspect JSON), **Volumes**, **Disk Optimizer** (VHDX overhead bar, Sparse VHD toggle, selective prune & `fstrim`), **Engine & VM Settings**, Light/Dark themes, and **System Tray** (`--minimized` startup option).
-- **Open-Source Release**:
-  - Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)** with full documentation suite.
+- **Cross-Platform Runtime Backends (`Windows`, `macOS`, `Linux`)**:
+  - **Windows (WSL2)**: Dedicated Alpine Micro-VM (`slimdock`), existing WSL2 distro attach, Named Pipe proxy, Sparse VHD + `fstrim`, and Windows Registry startup integration.
+  - **macOS (Apple Virtualization.framework via Lima)**: Dedicated `slimdock` VM (`vmType: vz`, `virtiofs`, Rosetta on Apple Silicon), Wake-on-Connect Unix socket proxy (`~/.slimdock/docker.sock`), APFS sparse block accounting + `fstrim`, Colima/OrbStack external socket detection, Homebrew auto-setup, and `LaunchAgent` startup.
+  - **Linux (Native)**: Zero-VM `/var/run/docker.sock` & rootless support, systemd socket-activation Auto-Sleep (`docker.service` stopped with `docker.socket` kept alive), `pkexec` Docker Engine & `/etc/docker/daemon.json` hygiene auto-setup, and XDG `.desktop` autostart.
+- **Open-Source Release & CI/Release Automation**:
+  - Licensed under **GNU AGPL-3.0 (`AGPL-3.0-only`)** with full documentation suite and GitHub Actions CI/Release matrix for `windows-latest`, `ubuntu-22.04`, and `macos-latest`.
