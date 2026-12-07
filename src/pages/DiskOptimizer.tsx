@@ -18,6 +18,15 @@ interface DiskOptimizerProps {
   onRefresh: () => void;
 }
 
+function externalRuntimeLabel(socketPath: string): string {
+  const p = socketPath.toLowerCase();
+  if (p.includes("orbstack")) return "OrbStack";
+  if (p.includes("colima")) return "Colima";
+  if (p.includes("/.rd/") || p.includes("rancher")) return "Rancher Desktop";
+  if (p.includes("/.docker/")) return "Docker Desktop";
+  return "the external runtime";
+}
+
 export function DiskOptimizer({
   disk,
   appConfig,
@@ -29,6 +38,15 @@ export function DiskOptimizer({
   const isWindows = platform === "windows";
   const isMac = platform === "macos";
   const isLinux = platform === "linux";
+  const engineMode = appConfig?.engine_mode;
+  const externalRuntime =
+    engineMode?.type === "ExternalSocket"
+      ? externalRuntimeLabel(engineMode.name)
+      : null;
+  // fstrim / VM-disk accounting only applies to the engine SlimDock manages.
+  const canTrim = !externalRuntime;
+  const overheadLabel = isMac ? "VM Disk Overhead" : "VHDX Overhead";
+  const diskLabel = isMac ? "VM disk" : "VHDX";
   const [pruneContainers, setPruneContainers] = useState(true);
   const [pruneImages, setPruneImages] = useState(true);
   const [allUnusedImages, setAllUnusedImages] = useState(false);
@@ -55,7 +73,7 @@ export function DiskOptimizer({
         all_unused_images: allUnusedImages,
         volumes: pruneVolumes,
         build_cache: pruneBuildCache,
-        run_fstrim_after: runFstrimAfter,
+        run_fstrim_after: runFstrimAfter && canTrim,
       });
       setPruneReport(report);
       onRefresh();
@@ -95,10 +113,18 @@ export function DiskOptimizer({
     }
   }
 
-  const effectiveDiskBytes = isLinux
+  const showActiveFootprint = isLinux || !!externalRuntime;
+  const effectiveDiskBytes = showActiveFootprint
     ? disk?.docker_active_bytes ?? 0
     : disk?.vhdx_size_bytes ?? 0;
-  const totalBar = Math.max(effectiveDiskBytes, 1);
+  // Scale against whichever is larger so segments stay proportional even when
+  // the VM disk size is unknown (0 B).
+  const totalBar = Math.max(
+    effectiveDiskBytes,
+    (disk?.docker_active_bytes ?? 0) +
+      (canTrim ? disk?.vhdx_overhead_bytes ?? 0 : 0),
+    1
+  );
   const pct = (val: number) => `${Math.min(100, (val / totalBar) * 100)}%`;
 
   return (
@@ -150,16 +176,18 @@ export function DiskOptimizer({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-              {isMac
-                ? "APFS Sparse Disk Footprint: "
-                : isLinux
+              {showActiveFootprint
                 ? "Docker Active Footprint: "
+                : isMac
+                ? "APFS Sparse Disk Footprint: "
                 : "VHDX Footprint: "}
               {disk ? formatBytes(effectiveDiskBytes) : "—"}
             </div>
             <div className="text-xs font-mono text-slate-500 dark:text-zinc-500 mt-0.5 truncate max-w-2xl">
-              {disk?.vhdx_path ??
-                (isLinux ? "Native Linux filesystem" : "Disk path unavailable")}
+              {externalRuntime
+                ? `VM disk managed by ${externalRuntime}`
+                : disk?.vhdx_path ??
+                  (isLinux ? "Native Linux filesystem" : "Disk path unavailable")}
             </div>
           </div>
 
@@ -171,7 +199,9 @@ export function DiskOptimizer({
                   : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:border-emerald-500/30"
               }`}
             >
-              {isMac
+              {externalRuntime
+                ? `External: ${externalRuntime}`
+                : isMac
                 ? "APFS Native Sparse"
                 : isLinux
                 ? "Native Linux FS"
@@ -216,18 +246,24 @@ export function DiskOptimizer({
                 style={{ width: pct(disk.build_cache_bytes) }}
                 title={`Build Cache: ${formatBytes(disk.build_cache_bytes)}`}
               />
-              <div
-                className="bg-rose-400 dark:bg-rose-500/50 h-full"
-                style={{ width: pct(disk.vhdx_overhead_bytes) }}
-                title={`VHDX Overhead / Unreclaimed Free Blocks: ${formatBytes(
-                  disk.vhdx_overhead_bytes
-                )}`}
-              />
+              {canTrim && (
+                <div
+                  className="bg-rose-400 dark:bg-rose-500/50 h-full"
+                  style={{ width: pct(disk.vhdx_overhead_bytes) }}
+                  title={`${overheadLabel} / Unreclaimed Free Blocks: ${formatBytes(
+                    disk.vhdx_overhead_bytes
+                  )}`}
+                />
+              )}
             </>
           )}
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+        <div
+          className={`grid grid-cols-2 gap-3 text-xs ${
+            canTrim ? "md:grid-cols-5" : "md:grid-cols-4"
+          }`}
+        >
           <div className="rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950/60 dark:border-zinc-800/80 p-3">
             <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
@@ -264,15 +300,17 @@ export function DiskOptimizer({
               {disk ? formatBytes(disk.build_cache_bytes) : "—"}
             </div>
           </div>
-          <div className="rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950/60 dark:border-zinc-800/80 p-3">
-            <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
-              <span className="w-2 h-2 rounded-full bg-rose-500/80" />
-              VHDX Overhead
+          {canTrim && (
+            <div className="rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950/60 dark:border-zinc-800/80 p-3">
+              <div className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
+                <span className="w-2 h-2 rounded-full bg-rose-500/80" />
+                {overheadLabel}
+              </div>
+              <div className="mt-1 font-mono text-sm text-slate-900 dark:text-zinc-100">
+                {disk ? formatBytes(disk.vhdx_overhead_bytes) : "—"}
+              </div>
             </div>
-            <div className="mt-1 font-mono text-sm text-slate-900 dark:text-zinc-100">
-              {disk ? formatBytes(disk.vhdx_overhead_bytes) : "—"}
-            </div>
-          </div>
+          )}
         </div>
       </div>
 
@@ -333,15 +371,25 @@ export function DiskOptimizer({
               />
               Unused anonymous volumes (destructive for unattached data)
             </label>
-            <label className="flex items-center gap-2.5 text-sky-700 dark:text-cyan-300 cursor-pointer pt-2 border-t border-slate-200 dark:border-zinc-800">
-              <input
-                type="checkbox"
-                checked={runFstrimAfter}
-                onChange={(e) => setRunFstrimAfter(e.target.checked)}
-                className="accent-sky-600 dark:accent-cyan-500"
-              />
-              Run `fstrim -v /` immediately after pruning to shrink VHDX
-            </label>
+            {canTrim ? (
+              <label className="flex items-center gap-2.5 text-sky-700 dark:text-cyan-300 cursor-pointer pt-2 border-t border-slate-200 dark:border-zinc-800">
+                <input
+                  type="checkbox"
+                  checked={runFstrimAfter}
+                  onChange={(e) => setRunFstrimAfter(e.target.checked)}
+                  className="accent-sky-600 dark:accent-cyan-500"
+                />
+                Run `fstrim -v /` immediately after pruning to shrink the{" "}
+                {diskLabel}
+              </label>
+            ) : (
+              externalRuntime && (
+                <p className="pt-2 border-t border-slate-200 dark:border-zinc-800 text-slate-500 dark:text-zinc-400">
+                  {externalRuntime} manages and reclaims its own VM disk, so
+                  `fstrim` is not available here.
+                </p>
+              )
+            )}
           </div>
 
           <div className="flex items-center gap-2 pt-1">
@@ -350,16 +398,22 @@ export function DiskOptimizer({
               onClick={handlePruneAndTrim}
               className="px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 disabled:opacity-40"
             >
-              {busy ? "Working..." : "Prune & Trim Now"}
+              {busy
+                ? "Working..."
+                : canTrim && runFstrimAfter
+                ? "Prune & Trim Now"
+                : "Prune Now"}
             </button>
-            <button
-              disabled={busy}
-              onClick={handleFstrimOnly}
-              className="px-4 py-2 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1.5"
-            >
-              <HardDrive className="w-3.5 h-3.5" />
-              Run `fstrim` Only
-            </button>
+            {canTrim && (
+              <button
+                disabled={busy}
+                onClick={handleFstrimOnly}
+                className="px-4 py-2 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 dark:bg-zinc-900 dark:hover:bg-zinc-800 dark:border-zinc-800 dark:text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1.5"
+              >
+                <HardDrive className="w-3.5 h-3.5" />
+                Run `fstrim` Only
+              </button>
+            )}
           </div>
 
           {pruneReport && (
@@ -375,7 +429,7 @@ export function DiskOptimizer({
               </div>
               {pruneReport.fstrim_result && (
                 <div>
-                  fstrim: {pruneReport.fstrim_result.trimmed_output} (VHDX{" "}
+                  fstrim: {pruneReport.fstrim_result.trimmed_output} ({diskLabel}{" "}
                   {formatBytes(pruneReport.fstrim_result.vhdx_before_bytes)} →{" "}
                   {formatBytes(pruneReport.fstrim_result.vhdx_after_bytes)})
                 </div>
@@ -387,7 +441,7 @@ export function DiskOptimizer({
             <div className="rounded-lg border border-sky-200 bg-sky-50 text-sky-800 dark:border-cyan-500/30 dark:bg-cyan-500/10 dark:text-cyan-200 p-3 text-xs font-mono space-y-1">
               <div>{trimOnlyResult.trimmed_output}</div>
               <div>
-                VHDX: {formatBytes(trimOnlyResult.vhdx_before_bytes)} →{" "}
+                {diskLabel}: {formatBytes(trimOnlyResult.vhdx_before_bytes)} →{" "}
                 {formatBytes(trimOnlyResult.vhdx_after_bytes)} (
                 {formatBytes(trimOnlyResult.reclaimed_bytes)} freed)
               </div>
@@ -403,8 +457,11 @@ export function DiskOptimizer({
             </h2>
           </div>
           <p className="text-xs text-slate-500 dark:text-zinc-400">
-            Applied automatically when provisioning the `slimdock` Alpine
-            Micro-VM:
+            {externalRuntime
+              ? `Applied when SlimDock provisions its own engine VM. ${externalRuntime} uses its own Docker daemon settings.`
+              : isLinux
+              ? "Merged into `/etc/docker/daemon.json` during Auto-Setup:"
+              : "Applied automatically when provisioning the `slimdock` Micro-VM:"}
           </p>
           <div className="space-y-2 text-xs font-mono">
             <div className="flex justify-between rounded-lg bg-slate-50 border border-slate-200 dark:bg-zinc-950/60 dark:border-zinc-800 px-3 py-2">

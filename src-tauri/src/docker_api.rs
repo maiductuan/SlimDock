@@ -1889,8 +1889,11 @@ pub async fn prune_storage(
         reclaimed += cache_before.saturating_sub(cache_after);
     }
 
-    let fstrim_result = if req.run_fstrim_after {
-        let cfg_now = state.config.read().await.clone();
+    let cfg_now = state.config.read().await.clone();
+    // External runtimes (OrbStack, Colima, Docker Desktop, ...) manage their own
+    // VM disk; skip the trim instead of failing after a successful prune.
+    let trim_supported = !matches!(cfg_now.engine_mode, EngineMode::ExternalSocket(_));
+    let fstrim_result = if req.run_fstrim_after && trim_supported {
         match active_backend().reclaim_disk(&cfg_now).await {
             Ok(res) => Some(res),
             Err(_) if cfg!(target_os = "linux") => None,

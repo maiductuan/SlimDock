@@ -4,7 +4,12 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.2] - 2026-12-07
+
+### Fixed
+- **Disk Optimizer with external runtimes (OrbStack, Colima, Rancher Desktop, Docker Desktop)**: "Prune & Trim Now" no longer fails with "Disk trim is managed by the external runtime" after a successful prune — the `fstrim` step is skipped for external sockets. The page now shows the Docker active footprint and "VM disk managed by <runtime>" instead of "0 B / Disk path unavailable", and hides the `fstrim` controls and VM overhead card.
+- **Disk usage bar proportions**: segments are scaled against the real Docker footprint, so they no longer render as equal-width blocks when the VM disk size is unknown.
+- **macOS wording**: "VHDX Overhead" / "shrink VHDX" are shown as "VM Disk Overhead" / "shrink the VM disk" on macOS.
 
 ### Added
 - **macOS one-line installer (`install.sh`)**: `curl -fsSL https://raw.githubusercontent.com/maiductuan/SlimDock/main/install.sh | bash` downloads the latest `.dmg` for Apple Silicon or Intel, installs `SlimDock.app` into `/Applications` without a quarantine attribute (no Gatekeeper prompt), and launches it.

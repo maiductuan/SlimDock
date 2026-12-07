@@ -1,6 +1,6 @@
 {
   "name": "slimdock",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Ultra-lightweight cross-platform Docker Desktop alternative (Windows, macOS, Linux) with disk reclaim, Auto-Sleep & Zero-to-Docker Auto-Setup",
   "author": "maiductuan",
   "license": "AGPL-3.0-only",
