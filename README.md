@@ -38,13 +38,24 @@ Browse all assets on [**GitHub Releases (`v0.4.1`)**](https://github.com/maiduct
 <details open>
 <summary><b>macOS (Apple Silicon &amp; Intel)</b></summary>
 
+**Recommended — one-line install (no Gatekeeper prompt):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/maiductuan/SlimDock/main/install.sh | bash
+```
+
+The [installer script](install.sh) picks the right build for Apple Silicon or Intel, downloads the latest `.dmg` from GitHub Releases, copies **SlimDock** into **Applications**, and launches it. Files downloaded with `curl` are not quarantined, so macOS does not block the first launch.
+
+**Or install manually from the `.dmg`:**
+
 1. Download [`SlimDock_0.4.1_aarch64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.1/SlimDock_0.4.1_aarch64.dmg) (Apple Silicon) or [`SlimDock_0.4.1_x64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.1/SlimDock_0.4.1_x64.dmg) (Intel), open it, and drag **SlimDock** to **Applications**.
-2. Releases are ad-hoc signed but not notarized, so macOS blocks the first launch. Either click **Open Anyway** in **System Settings → Privacy & Security**, or clear the quarantine attribute once:
+2. Releases are ad-hoc signed but not notarized, so macOS blocks the first launch of a browser download. Either click **Open Anyway** in **System Settings → Privacy & Security**, or clear the quarantine attribute once:
    ```bash
    xattr -cr /Applications/SlimDock.app
    ```
-3. Launch **SlimDock** and click **1-Click Auto-Setup** (requires [Homebrew](https://brew.sh)) to install `lima`, `docker`, `docker-compose`, and `docker-buildx`, boot the Apple VZ Micro-VM, and configure `docker context use slimdock`.
-   *(Existing **Colima**, **OrbStack**, or **Rancher Desktop** sockets are also detected automatically.)*
+
+Then launch **SlimDock** and click **1-Click Auto-Setup** (requires [Homebrew](https://brew.sh)) to install `lima`, `docker`, `docker-compose`, and `docker-buildx`, boot the Apple VZ Micro-VM, and configure `docker context use slimdock`.
+*(Existing **Colima**, **OrbStack**, or **Rancher Desktop** sockets are also detected automatically.)*
 
 </details>
 

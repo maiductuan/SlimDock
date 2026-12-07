@@ -4,6 +4,11 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **macOS one-line installer (`install.sh`)**: `curl -fsSL https://raw.githubusercontent.com/maiductuan/SlimDock/main/install.sh | bash` downloads the latest `.dmg` for Apple Silicon or Intel, installs `SlimDock.app` into `/Applications` without a quarantine attribute (no Gatekeeper prompt), and launches it.
+
 ## [0.4.1] - 2026-12-07
 
 ### Fixed
