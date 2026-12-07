@@ -4,6 +4,11 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-07
+
+### Fixed
+- **macOS "SlimDock is damaged and can't be opened"**: macOS bundles are now fully ad-hoc signed (`bundle.macOS.signingIdentity: "-"`). Previous releases shipped only a linker-generated signature with no sealed resources, so Gatekeeper rejected quarantined downloads (notably on macOS 15) as damaged. Unsigned/un-notarized builds still require `xattr -cr /Applications/SlimDock.app` or **System Settings → Privacy & Security → Open Anyway** on first launch.
+
 ## [0.4.0] - 2026-12-06
 
 ### Performance
