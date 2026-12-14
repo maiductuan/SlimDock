@@ -21,6 +21,26 @@ pub const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0200;
 pub const MANAGED_DISTRO_NAME: &str = "slimdock";
 
+const START_SLIMDOCK_SCRIPT: &str = r#"#!/bin/sh
+set -e
+mkdir -p /var/run /var/log /run/containerd
+if ! pgrep -x containerd >/dev/null 2>&1; then
+  nohup setsid containerd </dev/null >/var/log/containerd.log 2>&1 &
+  for i in $(seq 1 40); do
+    [ -S /run/containerd/containerd.sock ] && break
+    sleep 0.25
+  done
+fi
+if ! pgrep -x dockerd >/dev/null 2>&1; then
+  rm -f /var/run/docker.pid /var/run/docker.sock
+  nohup setsid dockerd </dev/null >/var/log/dockerd.log 2>&1 &
+  for i in $(seq 1 40); do
+    [ -S /var/run/docker.sock ] && break
+    sleep 0.25
+  done
+fi
+"#;
+
 pub struct WslBackend;
 
 pub fn wsl_command() -> Command {
@@ -367,7 +387,7 @@ pub async fn provision_alpine_vm(
     config: &AppConfig,
     force_reinstall: bool,
 ) -> Result<(), String> {
-    let total_steps = 6;
+    let total_steps = 7;
     emit_progress(app, 1, total_steps, "Checking existing slimdock Micro-VM...");
 
     let distros = tokio::task::spawn_blocking(|| list_wsl_distros_sync(false))
@@ -508,47 +528,31 @@ options="metadata"
 enabled=true
 "#;
 
-    let start_script = r#"#!/bin/sh
-set -e
-mkdir -p /var/run /var/log /run/containerd
-if ! pgrep -x containerd >/dev/null 2>&1; then
-  setsid containerd </dev/null >/var/log/containerd.log 2>&1 &
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ -S /run/containerd/containerd.sock ] && break
-    sleep 0.25
-  done
-fi
-if ! pgrep -x dockerd >/dev/null 2>&1; then
-  rm -f /var/run/docker.pid /var/run/docker.sock
-  setsid dockerd </dev/null >/var/log/dockerd.log 2>&1 &
-fi
-"#;
-
     let setup_cmd = format!(
-        "mkdir -p /etc/docker /usr/local/bin && cat << 'EOF' > /etc/wsl.conf\n{wsl_conf}\nEOF\ncat << 'EOF' > /etc/docker/daemon.json\n{daemon_json_str}\nEOF\ncat << 'EOF' > /usr/local/bin/start-slimdock.sh\n{start_script}\nEOF\nchmod +x /usr/local/bin/start-slimdock.sh"
+        "mkdir -p /etc/docker /usr/local/bin && cat << 'EOF' > /etc/wsl.conf\n{wsl_conf}\nEOF\ncat << 'EOF' > /etc/docker/daemon.json\n{daemon_json_str}\nEOF\ncat << 'EOF' > /usr/local/bin/start-slimdock.sh\n{START_SLIMDOCK_SCRIPT}\nEOF\nchmod +x /usr/local/bin/start-slimdock.sh"
     );
     run_wsl_root_script(MANAGED_DISTRO_NAME, &setup_cmd).await?;
 
     emit_progress(app, 6, total_steps, "Starting ultra-lightweight Docker Engine...");
     start_managed_alpine().await?;
+    emit_progress(app, 7, total_steps, "SlimDock Alpine Micro-VM is ready!");
     Ok(())
 }
 
 async fn start_managed_alpine() -> Result<(), String> {
-    run_wsl_root_script(
-        MANAGED_DISTRO_NAME,
-        "if [ -x /usr/local/bin/start-slimdock.sh ]; then /usr/local/bin/start-slimdock.sh; else nohup dockerd >/var/log/dockerd.log 2>&1 & fi",
-    )
-    .await?;
+    let start_cmd = format!(
+        "mkdir -p /usr/local/bin && cat << 'EOF' > /usr/local/bin/start-slimdock.sh\n{START_SLIMDOCK_SCRIPT}\nEOF\nchmod +x /usr/local/bin/start-slimdock.sh && /usr/local/bin/start-slimdock.sh"
+    );
+    run_wsl_root_script(MANAGED_DISTRO_NAME, &start_cmd).await?;
 
     for _ in 0..30 {
-        tokio::time::sleep(Duration::from_millis(500)).await;
         let check = tokio::task::spawn_blocking(|| distro_docker_running(MANAGED_DISTRO_NAME))
             .await
             .unwrap_or(false);
         if check {
             return Ok(());
         }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
     let log_tail = run_wsl_root_script(

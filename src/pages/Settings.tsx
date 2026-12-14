@@ -63,6 +63,8 @@ export function Settings({
   const [startupBusy, setStartupBusy] = useState(false);
 
   const [provisioning, setProvisioning] = useState(false);
+  const [provisionStatus, setProvisionStatus] = useState<string | null>(null);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
   const [cliBusy, setCliBusy] = useState(false);
   const [pipeBusy, setPipeBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -110,16 +112,21 @@ export function Settings({
     setProvisioning(true);
     setErrorMsg(null);
     setStatusMsg(null);
+    setProvisionError(null);
+    setProvisionStatus(null);
     try {
       await api.provisionAlpineVm(forceReinstall);
-      setStatusMsg(
-        "slimdock Alpine Micro-VM provisioned and running with Sparse VHD!"
-      );
-      await loadAll();
+      const okMsg =
+        "slimdock Alpine Micro-VM provisioned and running with Sparse VHD!";
+      setStatusMsg(okMsg);
+      setProvisionStatus(okMsg);
       onEngineChanged();
     } catch (e) {
-      setErrorMsg(String(e));
+      const errStr = String(e);
+      setErrorMsg(errStr);
+      setProvisionError(errStr);
     } finally {
+      await loadAll();
       setProvisioning(false);
     }
   }
@@ -601,6 +608,17 @@ export function Settings({
                   style={{ width: `${provisionProgress.percent}%` }}
                 />
               </div>
+            </div>
+          )}
+
+          {provisionStatus && !provisioning && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 px-3 py-2 text-xs">
+              {provisionStatus}
+            </div>
+          )}
+          {provisionError && !provisioning && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 px-3 py-2 text-xs whitespace-pre-wrap break-words">
+              {provisionError}
             </div>
           )}
 

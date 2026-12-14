@@ -103,8 +103,9 @@ export function Sidebar({
               SlimDock
             </div>
             <div className="text-[11px] text-slate-500 dark:text-zinc-500 font-mono truncate">
-              v{overview?.app_version ?? "0.3.0"} ·{" "}
-              {overview?.platform_label ?? "Container Engine"}
+              {overview
+                ? `v${overview.app_version} · ${overview.platform_label}`
+                : "Connecting..."}
             </div>
           </div>
         </div>
@@ -201,13 +202,15 @@ export function Sidebar({
           </button>
         ) : (
           <button
-            disabled={busyEngine}
+            disabled={busyEngine || stateTag === "Starting" || stateTag === "Provisioning"}
             onClick={onStartEngine}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 transition-colors disabled:opacity-50"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             {busyEngine
               ? "Waking..."
+              : stateTag === "Starting" || stateTag === "Provisioning"
+              ? "Starting..."
               : isSleeping
               ? "Wake Engine"
               : "Start Engine"}

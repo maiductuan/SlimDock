@@ -59,6 +59,9 @@ export function Dashboard({
   const isMac = platform === "macos";
   const isLinux = platform === "linux";
   const isRunning = overview?.engine_state.state === "Running";
+  const isStarting =
+    overview?.engine_state.state === "Starting" ||
+    overview?.engine_state.state === "Provisioning";
   const isManagedAlpine =
     overview?.engine_mode.type === "ManagedAlpine" ||
     overview?.engine_mode.type === "NativeLinux";
@@ -95,12 +98,12 @@ export function Dashboard({
             </button>
           ) : (
             <button
-              disabled={busyEngine}
+              disabled={busyEngine || isStarting}
               onClick={onStartEngine}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white dark:bg-emerald-500 dark:hover:bg-emerald-400 dark:text-zinc-950 transition-colors disabled:opacity-50"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
-              Start Engine
+              {isStarting ? "Starting..." : "Start Engine"}
             </button>
           )}
         </div>
@@ -135,7 +138,9 @@ export function Dashboard({
         </div>
       )}
 
-      {!isManagedAlpine && (!envStatus || envStatus.recommended_action === "Ready") && (
+      {overview &&
+        !isManagedAlpine &&
+        (!envStatus || envStatus.recommended_action === "Ready") && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/5 p-4 flex items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400 shrink-0">
@@ -185,12 +190,16 @@ export function Dashboard({
             <Cpu className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono text-slate-900 dark:text-zinc-100">
-            {overview?.engine_state.state ?? "Stopped"}
+            {isStarting
+              ? "Starting..."
+              : overview?.engine_state.state ?? "Connecting..."}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-zinc-500 font-mono">
             {overview?.ncpu ? `${overview.ncpu} vCPU` : "—"} ·{" "}
             {overview?.mem_total_bytes
               ? `${formatBytes(overview.mem_total_bytes)} cap`
+              : isStarting
+              ? "Waking container runtime..."
               : "Idle 0% CPU"}
           </div>
         </div>

@@ -89,15 +89,14 @@ export default function App() {
   const [lastTrim, setLastTrim] = useState<ReclaimResult | null>(null);
   const [bannerErr, setBannerErr] = useState<string | null>(null);
 
-  const [loadingTab, setLoadingTab] = useState<NavTab | null>("dashboard");
-  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [loadingTab, setLoadingTab] = useState<NavTab | null>(null);
   const [loadedTabs, setLoadedTabs] = useState<Partial<Record<NavTab, boolean>>>(
     {}
   );
   const loadedTabsRef = useRef<Partial<Record<NavTab, boolean>>>({});
   loadedTabsRef.current = loadedTabs;
 
-  const overviewInFlightRef = useRef(false);
+  const overviewPromiseRef = useRef<Promise<OverviewInfo | null> | null>(null);
   const lastOverviewFetchRef = useRef(0);
   const tabFetchSeqRef = useRef(0);
   const lastTabFetchRef = useRef<Partial<Record<NavTab, number>>>({});
@@ -137,32 +136,35 @@ export default function App() {
 
   const refreshOverview = useCallback(
     async (forceConfig = false): Promise<OverviewInfo | null> => {
-      if (overviewInFlightRef.current) return null;
-      overviewInFlightRef.current = true;
-      try {
-        const [ov, pxy, cfg] = await Promise.all([
-          api.getOverview(),
-          api.getProxyStatus(),
-          forceConfig || !appConfigRef.current
-            ? api.getAppConfig()
-            : Promise.resolve(appConfigRef.current),
-        ]);
-        setOverview(ov);
-        engineStateRef.current = ov.engine_state.state;
-        setProxyStatus(pxy);
-        if (cfg) {
-          setAppConfig(cfg);
-        }
-        lastOverviewFetchRef.current = Date.now();
-        setBannerErr(null);
-        return ov;
-      } catch (e) {
-        setBannerErr(String(e));
-        return null;
-      } finally {
-        setInitialLoaded(true);
-        overviewInFlightRef.current = false;
+      api.getProxyStatus().then(setProxyStatus).catch(() => {});
+      if (forceConfig || !appConfigRef.current) {
+        api.getAppConfig().then(setAppConfig).catch(() => {});
       }
+
+      if (overviewPromiseRef.current && !forceConfig) {
+        return overviewPromiseRef.current;
+      }
+
+      let task: Promise<OverviewInfo | null> | null = null;
+      task = (async () => {
+        try {
+          const ov = await api.getOverview();
+          setOverview(ov);
+          engineStateRef.current = ov.engine_state.state;
+          lastOverviewFetchRef.current = Date.now();
+          setBannerErr(null);
+          return ov;
+        } catch (e) {
+          setBannerErr(String(e));
+          return null;
+        } finally {
+          if (overviewPromiseRef.current === task) {
+            overviewPromiseRef.current = null;
+          }
+        }
+      })();
+      overviewPromiseRef.current = task;
+      return task;
     },
     []
   );
@@ -221,7 +223,15 @@ export default function App() {
       const targetTab = activeTabRef.current;
       const ov = await refreshOverview(forceConfig);
       if (ov && ov.engine_state.state === "Running") {
-        await refreshTabData(targetTab, includeDisk, showLoading);
+        if (targetTab === "dashboard") {
+          setLoadedTabs((prev) => ({ ...prev, dashboard: true }));
+          setLoadingTab(null);
+          if (includeDisk) {
+            void refreshTabData("dashboard", true, false);
+          }
+        } else {
+          await refreshTabData(targetTab, includeDisk, showLoading);
+        }
       } else {
         setLoadedTabs((prev) => ({ ...prev, [targetTab]: true }));
         setLoadingTab(null);
@@ -232,6 +242,8 @@ export default function App() {
 
   // Initial environment readiness check (prompts SetupWizard only when VM/WSL2 setup is needed, never for optional CLI)
   useEffect(() => {
+    api.getProxyStatus().then(setProxyStatus).catch(() => {});
+    api.getAppConfig().then(setAppConfig).catch(() => {});
     refreshEnv().then((env) => {
       if (
         env &&
@@ -277,7 +289,15 @@ export default function App() {
       !loadedTabsRef.current[activeTab] ||
       Date.now() - (lastTabFetchRef.current[activeTab] ?? 0) > 15000;
     if (isStale) {
-      refreshTabData(activeTab, true, true);
+      if (activeTab === "dashboard") {
+        setLoadedTabs((prev) =>
+          prev.dashboard ? prev : { ...prev, dashboard: true }
+        );
+        setLoadingTab(null);
+        void refreshTabData("dashboard", true, false);
+      } else {
+        refreshTabData(activeTab, true, true);
+      }
     } else {
       setLoadingTab(null);
     }
@@ -289,18 +309,25 @@ export default function App() {
     const prev = prevEngineStateRef.current;
     prevEngineStateRef.current = engineStateTag;
     if (prev && prev !== "Running" && engineStateTag === "Running") {
-      refreshTabData(activeTabRef.current, true, true);
+      refreshTabData(
+        activeTabRef.current,
+        true,
+        activeTabRef.current !== "dashboard"
+      );
     }
   }, [engineStateTag, refreshTabData]);
 
   // Calm, visibility-aware polling:
+  // - Starting/Provisioning: 1.5s until engine settles into Running/Stopped
   // - Overview: 15s on dashboard/containers when Running, 30s otherwise
   // - Containers list: 10s only when actively viewing Containers & Running
   // - Static tabs (Images/Volumes/Networks/Disk/Settings): never auto-polled in background
   useEffect(() => {
     const overviewMs =
-      engineStateTag === "Running" &&
-      (activeTab === "dashboard" || activeTab === "containers")
+      engineStateTag === "Starting" || engineStateTag === "Provisioning"
+        ? 1500
+        : engineStateTag === "Running" &&
+          (activeTab === "dashboard" || activeTab === "containers")
         ? 15000
         : 30000;
 
@@ -435,11 +462,6 @@ export default function App() {
       />
 
       <main className="flex-1 overflow-y-auto p-6 relative">
-        {(loadingTab !== null || !initialLoaded) && (
-          <div className="fixed top-0 left-60 right-0 h-0.5 z-40 overflow-hidden bg-emerald-500/15">
-            <div className="h-full bg-emerald-500 slimdock-indeterminate-bar" />
-          </div>
-        )}
         {bannerErr && (
           <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 px-4 py-2.5 text-xs flex items-center justify-between gap-2">
             <span className="break-all">{bannerErr}</span>
@@ -534,7 +556,7 @@ export default function App() {
             provisionProgress={provisionProgress}
             updateInfo={updateInfo}
             checkingUpdate={checkingUpdate}
-            appVersion={overview?.app_version ?? "0.3.0"}
+            appVersion={overview?.app_version ?? updateInfo?.current_version ?? ""}
             onEngineChanged={() => {
               refreshEnv();
               refreshAll(true, true);

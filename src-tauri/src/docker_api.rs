@@ -166,7 +166,33 @@ pub struct PullProgressEvent {
 }
 
 const OVERVIEW_COUNTS_CACHE_TTL_SECS: u64 = 30;
+const OVERVIEW_TIMEOUT_SECS: u64 = 6;
 const MAX_STATS_CONTAINERS: usize = 25;
+
+fn empty_overview(
+    engine_state: EngineState,
+    cfg: &AppConfig,
+    active_distro: String,
+) -> OverviewInfo {
+    OverviewInfo {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        platform: current_platform().to_string(),
+        platform_label: current_platform_label().to_string(),
+        engine_state,
+        engine_mode: cfg.engine_mode.clone(),
+        active_distro,
+        docker_version: None,
+        api_version: None,
+        storage_driver: None,
+        total_containers: 0,
+        running_containers: 0,
+        images_count: 0,
+        volumes_count: 0,
+        networks_count: 0,
+        mem_total_bytes: None,
+        ncpu: None,
+    }
+}
 
 async fn update_cached_counts(
     state: &AppState,
@@ -187,8 +213,24 @@ async fn update_cached_counts(
 pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInfo, String> {
     let cfg = state.config.read().await.clone();
     let active_distro = state.active_distro().await;
+    let timeout_dur = std::time::Duration::from_secs(OVERVIEW_TIMEOUT_SECS);
 
-    let cached_running = matches!(*state.engine_state.read().await, EngineState::Running);
+    let cached_state = state.engine_state.read().await.clone();
+    let wake_busy = state.wake_lock.try_lock().is_err();
+    if matches!(
+        cached_state,
+        EngineState::Starting | EngineState::Provisioning
+    ) || (wake_busy && !matches!(cached_state, EngineState::Running))
+    {
+        let fast_state = if matches!(cached_state, EngineState::Provisioning) {
+            EngineState::Provisioning
+        } else {
+            EngineState::Starting
+        };
+        return Ok(empty_overview(fast_state, &cfg, active_distro));
+    }
+
+    let cached_running = matches!(cached_state, EngineState::Running);
     if cached_running {
         if let Ok(docker) = state.docker().await {
             let cached_ver = state.cached_docker_version.read().await.clone();
@@ -207,24 +249,36 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                 };
 
                 let (info_res, counts_res) = if let Some((vc, nc)) = fresh_counts {
-                    (docker.info().await, Some((vc, nc)))
-                } else {
-                    let (i_res, v_res, n_res) = tokio::join!(
-                        docker.info(),
-                        docker.list_volumes(None::<ListVolumesOptions<String>>),
-                        docker.list_networks(None::<ListNetworksOptions<String>>)
-                    );
-                    let vc = v_res
+                    let info = tokio::time::timeout(timeout_dur, docker.info())
+                        .await
                         .ok()
-                        .and_then(|v| v.volumes)
-                        .map(|v| v.len())
-                        .unwrap_or(0);
-                    let nc = n_res.ok().map(|n| n.len()).unwrap_or(0);
-                    update_cached_counts(&state, Some(vc), Some(nc)).await;
-                    (i_res, Some((vc, nc)))
+                        .and_then(|r| r.ok());
+                    (info, Some((vc, nc)))
+                } else {
+                    match tokio::time::timeout(timeout_dur, async {
+                        tokio::join!(
+                            docker.info(),
+                            docker.list_volumes(None::<ListVolumesOptions<String>>),
+                            docker.list_networks(None::<ListNetworksOptions<String>>)
+                        )
+                    })
+                    .await
+                    {
+                        Ok((i_res, v_res, n_res)) => {
+                            let vc = v_res
+                                .ok()
+                                .and_then(|v| v.volumes)
+                                .map(|v| v.len())
+                                .unwrap_or(0);
+                            let nc = n_res.ok().map(|n| n.len()).unwrap_or(0);
+                            update_cached_counts(&state, Some(vc), Some(nc)).await;
+                            (i_res.ok(), Some((vc, nc)))
+                        }
+                        Err(_) => (None, None),
+                    }
                 };
 
-                if let Ok(info) = info_res {
+                if let Some(info) = info_res {
                     let (volumes_count, networks_count) = counts_res.unwrap_or((0, 0));
                     return Ok(OverviewInfo {
                         app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -245,13 +299,17 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                         ncpu: info.ncpu,
                     });
                 }
-            } else {
-                let (ver_res, info_res, vol_res, net_res) = tokio::join!(
-                    docker.version(),
-                    docker.info(),
-                    docker.list_volumes(None::<ListVolumesOptions<String>>),
-                    docker.list_networks(None::<ListNetworksOptions<String>>)
-                );
+            } else if let Ok((ver_res, info_res, vol_res, net_res)) =
+                tokio::time::timeout(timeout_dur, async {
+                    tokio::join!(
+                        docker.version(),
+                        docker.info(),
+                        docker.list_volumes(None::<ListVolumesOptions<String>>),
+                        docker.list_networks(None::<ListNetworksOptions<String>>)
+                    )
+                })
+                .await
+            {
                 if let Ok(info) = info_res {
                     let version = ver_res.ok();
                     let docker_version = version.as_ref().and_then(|v| v.version.clone());
@@ -285,43 +343,47 @@ pub async fn get_overview(state: State<'_, Arc<AppState>>) -> Result<OverviewInf
                     });
                 }
             }
-            // Cached client failed to reach daemon — clear stale client & version cache
+            // Cached client failed or timed out — clear stale client & version cache
             state.reset_docker_client().await;
         }
     }
 
-    let engine_state = active_backend().status(&cfg).await?;
+    let engine_state = match tokio::time::timeout(timeout_dur, active_backend().status(&cfg)).await
+    {
+        Ok(Ok(st)) => st,
+        Ok(Err(e)) => return Err(e),
+        Err(_) => {
+            let fallback = if state.wake_lock.try_lock().is_err()
+                || cfg.auto_start_engine_on_launch
+            {
+                EngineState::Starting
+            } else {
+                cached_state
+            };
+            return Ok(empty_overview(fallback, &cfg, active_distro));
+        }
+    };
 
     *state.engine_state.write().await = engine_state.clone();
 
     if !matches!(engine_state, EngineState::Running) {
-        return Ok(OverviewInfo {
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            platform: current_platform().to_string(),
-            platform_label: current_platform_label().to_string(),
-            engine_state,
-            engine_mode: cfg.engine_mode,
-            active_distro,
-            docker_version: None,
-            api_version: None,
-            storage_driver: None,
-            total_containers: 0,
-            running_containers: 0,
-            images_count: 0,
-            volumes_count: 0,
-            networks_count: 0,
-            mem_total_bytes: None,
-            ncpu: None,
-        });
+        return Ok(empty_overview(engine_state, &cfg, active_distro));
     }
 
     let docker = state.docker().await?;
-    let (ver_res, info_res, vol_res, net_res) = tokio::join!(
-        docker.version(),
-        docker.info(),
-        docker.list_volumes(None::<ListVolumesOptions<String>>),
-        docker.list_networks(None::<ListNetworksOptions<String>>)
-    );
+    let Ok((ver_res, info_res, vol_res, net_res)) = tokio::time::timeout(timeout_dur, async {
+        tokio::join!(
+            docker.version(),
+            docker.info(),
+            docker.list_volumes(None::<ListVolumesOptions<String>>),
+            docker.list_networks(None::<ListNetworksOptions<String>>)
+        )
+    })
+    .await
+    else {
+        state.reset_docker_client().await;
+        return Ok(empty_overview(EngineState::Running, &cfg, active_distro));
+    };
     let version = ver_res.ok();
     let info = info_res.ok();
     let docker_version = version.as_ref().and_then(|v| v.version.clone());
