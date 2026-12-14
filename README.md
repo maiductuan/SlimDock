@@ -19,23 +19,23 @@ Built with **Tauri 2 (Rust backend + native WebView)** and **React 19**, SlimDoc
 
 ---
 
-## Download & Quick Setup (`v0.4.2`)
+## Download & Quick Setup (`v0.4.3`)
 
-Browse all assets on [**GitHub Releases (`v0.4.2`)**](https://github.com/maiductuan/SlimDock/releases/tag/v0.4.2) ([Latest Release](https://github.com/maiductuan/SlimDock/releases/latest)):
+Browse all assets on [**GitHub Releases (`v0.4.3`)**](https://github.com/maiductuan/SlimDock/releases/tag/v0.4.3) ([Latest Release](https://github.com/maiductuan/SlimDock/releases/latest)):
 
 | Platform | Runtime Backend | Direct Installer Downloads |
 | :--- | :--- | :--- |
-| **Windows 10/11 (x64)** | WSL2 Alpine Micro-VM (~45 MB) or Existing WSL2 Distro | [**`.exe` (NSIS Setup, 2.90 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_x64-setup.exe) · [**`.msi` (3.96 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_x64_en-US.msi) |
-| **macOS (Apple Silicon)** | Apple `Virtualization.framework` (`vz` + `virtiofs` + Rosetta) | [**`aarch64.dmg`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_aarch64.dmg) · [`.app.tar.gz`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_aarch64.app.tar.gz) |
-| **macOS (Intel x64)** | Apple `Virtualization.framework` (`vz` + `virtiofs`) | [**`x64.dmg`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_x64.dmg) · [`.app.tar.gz`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_x64.app.tar.gz) |
-| **Linux (x64 / amd64)** | Native Docker Engine (`/var/run/docker.sock` / rootless + systemd sleep) | [**`.deb`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_amd64.deb) · [**`.rpm`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock-0.4.2-1.x86_64.rpm) · [**`.AppImage`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_amd64.AppImage) |
+| **Windows 10/11 (x64)** | WSL2 Alpine Micro-VM (~45 MB) or Existing WSL2 Distro | [**`.exe` (NSIS Setup, 3.09 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_x64-setup.exe) · [**`.msi` (3.96 MB)**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_x64_en-US.msi) |
+| **macOS (Apple Silicon)** | Apple `Virtualization.framework` (`vz` + `virtiofs` + Rosetta) | [**`aarch64.dmg`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_aarch64.dmg) · [`.app.tar.gz`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_aarch64.app.tar.gz) |
+| **macOS (Intel x64)** | Apple `Virtualization.framework` (`vz` + `virtiofs`) | [**`x64.dmg`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_x64.dmg) · [`.app.tar.gz`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_x64.app.tar.gz) |
+| **Linux (x64 / amd64)** | Native Docker Engine (`/var/run/docker.sock` / rootless + systemd sleep) | [**`.deb`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_amd64.deb) · [**`.rpm`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock-0.4.3-1.x86_64.rpm) · [**`.AppImage`**](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_amd64.AppImage) |
 
 ### Quick Setup by OS
 
 <details open>
 <summary><b>Windows (10/11 WSL2)</b></summary>
 
-1. Download and run [`SlimDock_0.4.2_x64-setup.exe`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_x64-setup.exe) (or `.msi`).
+1. Download and run [`SlimDock_0.4.3_x64-setup.exe`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_x64-setup.exe) (or `.msi`).
 2. Launch **SlimDock** — the **Zero-to-Docker Setup Wizard** opens automatically:
    - Click **Auto-Install WSL2 (Admin UAC)** if WSL2 is missing (reboot if prompted).
    - Click **1-Click Auto-Setup Everything** to tune `.wslconfig`, provision the `slimdock` Alpine Micro-VM, and install `docker.exe`, `docker compose`, and `docker buildx` into your User `PATH`.
@@ -56,7 +56,7 @@ The [installer script](install.sh) picks the right build for Apple Silicon or In
 
 **Or install manually from the `.dmg`:**
 
-1. Download [`SlimDock_0.4.2_aarch64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_aarch64.dmg) (Apple Silicon) or [`SlimDock_0.4.2_x64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.2/SlimDock_0.4.2_x64.dmg) (Intel), open it, and drag **SlimDock** to **Applications**.
+1. Download [`SlimDock_0.4.3_aarch64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_aarch64.dmg) (Apple Silicon) or [`SlimDock_0.4.3_x64.dmg`](https://github.com/maiductuan/SlimDock/releases/download/v0.4.3/SlimDock_0.4.3_x64.dmg) (Intel), open it, and drag **SlimDock** to **Applications**.
 2. Releases are ad-hoc signed but not notarized, so macOS blocks the first launch of a browser download. Either click **Open Anyway** in **System Settings → Privacy & Security**, or clear the quarantine attribute once:
    ```bash
    xattr -cr /Applications/SlimDock.app
@@ -73,13 +73,13 @@ Then launch **SlimDock** and click **1-Click Auto-Setup** (requires [Homebrew](h
 1. Install via package manager or run the AppImage:
    ```bash
    # Debian / Ubuntu
-   sudo apt install ./SlimDock_0.4.2_amd64.deb
+   sudo apt install ./SlimDock_0.4.3_amd64.deb
 
    # Fedora / RHEL
-   sudo rpm -i ./SlimDock-0.4.2-1.x86_64.rpm
+   sudo rpm -i ./SlimDock-0.4.3-1.x86_64.rpm
 
    # Universal AppImage
-   chmod +x SlimDock_0.4.2_amd64.AppImage && ./SlimDock_0.4.2_amd64.AppImage
+   chmod +x SlimDock_0.4.3_amd64.AppImage && ./SlimDock_0.4.3_amd64.AppImage
    ```
 2. Launch **SlimDock** and click **1-Click Auto-Setup** (`pkexec` installs Docker Engine/Compose/Buildx if needed, merges anti-bloat log rotation & BuildKit GC into `/etc/docker/daemon.json`, and adds your user to the `docker` group).
 
@@ -155,7 +155,7 @@ flowchart LR
 ## Quick Start
 
 ### Option 1: End-User Installers
-See [**Download & Quick Setup (`v0.4.2`)**](#download--quick-setup-v042) at the top of this page for direct `.exe`/`.msi`, `.dmg`, and `.deb`/`.rpm`/`.AppImage` links, then verify from a new terminal:
+See [**Download & Quick Setup (`v0.4.3`)**](#download--quick-setup-v043) at the top of this page for direct `.exe`/`.msi`, `.dmg`, and `.deb`/`.rpm`/`.AppImage` links, then verify from a new terminal:
 ```bash
 docker version
 docker compose version

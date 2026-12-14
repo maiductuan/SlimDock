@@ -4,6 +4,17 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-14
+
+### Added
+- **Brand Identity & Native Icons**: replaced placeholder icons with the SlimDock squircle logo across Windows (`.ico`), macOS (`.icns`), Linux PNGs, webview favicon, boot splash, sidebar, Setup Wizard, and Update Modal; added a 1280×640 GitHub hero banner / Social Preview (`docs/assets/social-preview.png`).
+- **Expanded README Comparison & FAQ**: added cross-platform comparison table (SlimDock vs. Docker Desktop, OrbStack, Podman Desktop, Rancher Desktop) and high-intent FAQ section.
+
+### Fixed
+- **Windows Auto-Updater**: matched `.msi` vs `-setup.exe` selection to the active install path (`Program Files` vs `%LOCALAPPDATA%`), relaunched the newly installed executable instead of a stale copy, waited for the parent PID to exit before running the installer, staged update downloads in `%TEMP%\slimdock-updates` outside NSIS `$INSTDIR`, and wrote diagnostics to `%TEMP%\slimdock-update.log`.
+- **Instant Startup & Loading UX**: removed the persistent top indeterminate loading bar, returned `EngineState::Starting` immediately from `get_overview()` while WSL2 wakes, added 6s timeouts on status/Docker overview probes, decoupled `proxyStatus`/`appConfig`/`diskOverview` loading, and polled every 1.5s while starting.
+- **Alpine Micro-VM (`dockerd` Startup)**: added `nohup setsid` with a `/var/run/docker.sock` readiness loop in `/usr/local/bin/start-slimdock.sh` (auto-refreshed on engine start) so WSL2 `/init` does not terminate `dockerd` before initialization finishes, updated provisioning progress to 7 steps, refreshed the WSL2 distro list in `finally`, and displayed provisioning status/errors inline inside the VM card.
+
 ## [0.4.2] - 2026-12-07
 
 ### Fixed
