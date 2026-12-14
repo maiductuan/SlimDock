@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ExternalLink,
   RefreshCw,
-  Sparkles,
   X,
 } from "lucide-react";
 import { api, formatBytes } from "../api";
@@ -72,9 +71,11 @@ export function UpdateModal({
       >
         <div className="px-5 py-4 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-              <Sparkles className="w-4 h-4" />
-            </div>
+            <img
+              src="/logo.png"
+              alt="SlimDock"
+              className="w-8 h-8 rounded-lg shrink-0 object-contain"
+            />
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                 SlimDock Software Update

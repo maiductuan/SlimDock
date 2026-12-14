@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "windows"))]
 use crate::engine::config::app_data_dir;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -100,21 +101,45 @@ pub fn parse_assets_from_expanded_html(html: &str, tag: &str) -> Vec<ReleaseAsse
     assets
 }
 
+pub fn is_program_files_path(path: &Path) -> bool {
+    let normalized = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(val) = std::env::var_os(env_key) {
+            let prefix = val
+                .to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase();
+            if !prefix.is_empty()
+                && (normalized == prefix || normalized.starts_with(&format!("{prefix}\\")))
+            {
+                return true;
+            }
+        }
+    }
+    normalized.contains("\\program files\\") || normalized.contains("\\program files (x86)\\")
+}
+
 pub fn select_update_asset(
     assets: &[ReleaseAssetInfo],
     os: &str,
     arch: &str,
+    prefer_windows_msi: bool,
     prefer_macos_tar_gz: bool,
     prefer_appimage: bool,
     has_apt: bool,
     has_rpm: bool,
 ) -> Option<ReleaseAssetInfo> {
     match os {
-        "windows" => assets
-            .iter()
-            .find(|a| a.name.ends_with("-setup.exe"))
-            .or_else(|| assets.iter().find(|a| a.name.ends_with(".msi")))
-            .cloned(),
+        "windows" => {
+            let exe = assets.iter().find(|a| a.name.ends_with("-setup.exe"));
+            let msi = assets.iter().find(|a| a.name.ends_with(".msi"));
+            if prefer_windows_msi {
+                msi.or(exe).cloned()
+            } else {
+                exe.or(msi).cloned()
+            }
+        }
         "macos" => {
             let is_arm = arch == "aarch64" || arch == "arm64";
             let arch_matches = |name: &str| {
@@ -250,7 +275,15 @@ fn linux_command_exists(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn runtime_selection_flags() -> (bool, bool, bool, bool) {
+fn runtime_selection_flags() -> (bool, bool, bool, bool, bool) {
+    #[cfg(target_os = "windows")]
+    let prefer_windows_msi = std::env::current_exe()
+        .ok()
+        .map(|p| is_program_files_path(&p))
+        .unwrap_or(false);
+    #[cfg(not(target_os = "windows"))]
+    let prefer_windows_msi = false;
+
     #[cfg(target_os = "macos")]
     let prefer_macos_tar_gz = is_macos_bundle_writable();
     #[cfg(not(target_os = "macos"))]
@@ -265,7 +298,24 @@ fn runtime_selection_flags() -> (bool, bool, bool, bool) {
     #[cfg(not(target_os = "linux"))]
     let (prefer_appimage, has_apt, has_rpm) = (false, false, false);
 
-    (prefer_macos_tar_gz, prefer_appimage, has_apt, has_rpm)
+    (
+        prefer_windows_msi,
+        prefer_macos_tar_gz,
+        prefer_appimage,
+        has_apt,
+        has_rpm,
+    )
+}
+
+fn update_download_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::temp_dir().join("slimdock-updates")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        app_data_dir().join("updates")
+    }
 }
 
 fn asset_supports_auto_restart(asset: Option<&ReleaseAssetInfo>) -> bool {
@@ -385,11 +435,13 @@ pub async fn check_for_updates() -> Result<UpdateInfo, String> {
         }
     };
 
-    let (prefer_macos_tar_gz, prefer_appimage, has_apt, has_rpm) = runtime_selection_flags();
+    let (prefer_windows_msi, prefer_macos_tar_gz, prefer_appimage, has_apt, has_rpm) =
+        runtime_selection_flags();
     let selected_asset = select_update_asset(
         &assets,
         std::env::consts::OS,
         std::env::consts::ARCH,
+        prefer_windows_msi,
         prefer_macos_tar_gz,
         prefer_appimage,
         has_apt,
@@ -420,33 +472,100 @@ fn install_and_restart_platform(
 ) -> Result<UpdateInstallOutcome, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
 
+    let parent_pid = std::process::id();
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("Failed to locate current SlimDock executable: {e}"))?;
-    let fallback_exe = dirs::data_local_dir()
+    let nsis_exe = dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("SlimDock")
         .join("slimdock.exe");
+    let msi_exe = std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+        .join("SlimDock")
+        .join("slimdock.exe");
+
+    let is_msi = asset_name.ends_with(".msi");
+    let (primary_exe, fallback_exe) = if is_msi {
+        let primary = if is_program_files_path(&current_exe) {
+            current_exe.clone()
+        } else {
+            msi_exe
+        };
+        (primary, nsis_exe)
+    } else {
+        (nsis_exe, current_exe.clone())
+    };
 
     let file_esc = downloaded_file.to_string_lossy().replace('\'', "''");
     let cur_esc = current_exe.to_string_lossy().replace('\'', "''");
+    let pri_esc = primary_exe.to_string_lossy().replace('\'', "''");
     let fb_esc = fallback_exe.to_string_lossy().replace('\'', "''");
 
-    let install_cmd = if asset_name.ends_with(".msi") {
+    let install_cmd = if is_msi {
         format!(
-            "Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','{file_esc}','/passive' -Wait"
+            "$proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i','{file_esc}','/passive' -Wait -PassThru"
         )
     } else {
-        format!("Start-Process -FilePath '{file_esc}' -ArgumentList '/S' -Wait")
+        format!(
+            "$proc = Start-Process -FilePath '{file_esc}' -ArgumentList '/S' -Wait -PassThru"
+        )
     };
 
     let ps_script = format!(
-        r#"Start-Sleep -Milliseconds 900
+        r#"$ErrorActionPreference = 'Continue'
+$logPath = Join-Path $env:TEMP 'slimdock-update.log'
+function Log($msg) {{
+  Add-Content -Path $logPath -Value ("[" + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + "] " + $msg) -ErrorAction SilentlyContinue
+}}
+Log "Starting self-update (parentPid={parent_pid}, asset={asset_name})"
+
+$waitedMs = 0
+while ($waitedMs -lt 15000) {{
+  $p = Get-Process -Id {parent_pid} -ErrorAction SilentlyContinue
+  if (-not $p) {{ break }}
+  if ($waitedMs -ge 5000) {{
+    Log "Parent PID {parent_pid} still running after 5s; forcing stop"
+    Stop-Process -Id {parent_pid} -Force -ErrorAction SilentlyContinue
+  }}
+  Start-Sleep -Milliseconds 250
+  $waitedMs += 250
+}}
+
+$targets = @('{pri_esc}', '{cur_esc}') | Select-Object -Unique
+Get-Process -Name 'slimdock' -ErrorAction SilentlyContinue | ForEach-Object {{
+  try {{
+    $procPath = $_.Path
+    if ($procPath -and ($targets -contains $procPath)) {{
+      Log "Stopping leftover SlimDock process $($_.Id) at $procPath"
+      Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+    }}
+  }} catch {{}}
+}}
+Start-Sleep -Milliseconds 300
+
+Log "Running installer: {file_esc}"
 {install_cmd}
-if (Test-Path '{cur_esc}') {{
-  Start-Process -FilePath '{cur_esc}'
-}} elseif (Test-Path '{fb_esc}') {{
-  Start-Process -FilePath '{fb_esc}'
+$exitCode = if ($proc) {{ $proc.ExitCode }} else {{ -1 }}
+Log "Installer exited with code $exitCode"
+
+if ($exitCode -eq 0 -or $exitCode -eq 3010) {{
+  if (Test-Path '{pri_esc}') {{
+    Log "Launching updated exe: {pri_esc}"
+    Start-Process -FilePath '{pri_esc}'
+  }} elseif (Test-Path '{fb_esc}') {{
+    Log "Primary missing; launching fallback: {fb_esc}"
+    Start-Process -FilePath '{fb_esc}'
+  }}
+}} else {{
+  Log "Installer did not succeed ($exitCode); relaunching existing app"
+  if (Test-Path '{cur_esc}') {{
+    Start-Process -FilePath '{cur_esc}'
+  }} elseif (Test-Path '{fb_esc}') {{
+    Start-Process -FilePath '{fb_esc}'
+  }}
 }}
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#
@@ -466,7 +585,7 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
             "-File",
             &script_path.to_string_lossy(),
         ])
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("Failed to launch Windows installer: {e}"))?;
 
@@ -682,7 +801,7 @@ pub async fn download_and_install_update(
     validate_release_download_url(&download_url)?;
     let safe_name = sanitize_asset_filename(&asset_name)?;
 
-    let updates_dir = app_data_dir().join("updates");
+    let updates_dir = update_download_dir();
     fs::create_dir_all(&updates_dir)
         .map_err(|e| format!("Failed to create updates directory: {e}"))?;
     let dest_path = updates_dir.join(&safe_name);
@@ -830,35 +949,54 @@ mod tests {
         assert_eq!(assets.len(), 8);
 
         assert_eq!(
-            select_update_asset(&assets, "windows", "x86_64", false, false, false, false)
+            select_update_asset(&assets, "windows", "x86_64", false, false, false, false, false)
                 .unwrap()
                 .name,
             "SlimDock_0.2.0_x64-setup.exe"
         );
         assert_eq!(
-            select_update_asset(&assets, "macos", "aarch64", true, false, false, false)
+            select_update_asset(&assets, "windows", "x86_64", true, false, false, false, false)
+                .unwrap()
+                .name,
+            "SlimDock_0.2.0_x64_en-US.msi"
+        );
+        assert_eq!(
+            select_update_asset(&assets, "macos", "aarch64", false, true, false, false, false)
                 .unwrap()
                 .name,
             "SlimDock_aarch64.app.tar.gz"
         );
         assert_eq!(
-            select_update_asset(&assets, "macos", "x86_64", false, false, false, false)
+            select_update_asset(&assets, "macos", "x86_64", false, false, false, false, false)
                 .unwrap()
                 .name,
             "SlimDock_0.2.0_x64.dmg"
         );
         assert_eq!(
-            select_update_asset(&assets, "linux", "x86_64", false, false, true, false)
+            select_update_asset(&assets, "linux", "x86_64", false, false, false, true, false)
                 .unwrap()
                 .name,
             "SlimDock_0.2.0_amd64.deb"
         );
         assert_eq!(
-            select_update_asset(&assets, "linux", "x86_64", false, true, true, false)
+            select_update_asset(&assets, "linux", "x86_64", false, false, true, true, false)
                 .unwrap()
                 .name,
             "SlimDock_0.2.0_amd64.AppImage"
         );
+    }
+
+    #[test]
+    fn detects_program_files_paths_case_insensitively() {
+        assert!(is_program_files_path(Path::new(
+            r"C:\Program Files\SlimDock\slimdock.exe"
+        )));
+        assert!(is_program_files_path(Path::new(
+            r"C:\Program Files (x86)\SlimDock\slimdock.exe"
+        )));
+        assert!(!is_program_files_path(Path::new(
+            r"C:\Users\pc\AppData\Local\SlimDock\slimdock.exe"
+        )));
     }
 
     #[test]
