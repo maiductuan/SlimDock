@@ -10,7 +10,6 @@ import {
   Play,
   Settings,
   Sun,
-  Zap,
 } from "lucide-react";
 import type { ThemeMode } from "../App";
 import type { NavTab, OverviewInfo, UpdateInfo } from "../types";
@@ -94,9 +93,11 @@ export function Sidebar({
     <aside className="w-60 h-full shrink-0 border-r border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-zinc-950/90 flex flex-col select-none">
       <div className="shrink-0 px-4 py-4 border-b border-slate-200 dark:border-zinc-800/80 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-500 dark:to-cyan-500 flex items-center justify-center shadow-sm shadow-emerald-500/20 shrink-0">
-            <Zap className="w-4 h-4 text-white dark:text-zinc-950 fill-white dark:fill-zinc-950" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="SlimDock"
+            className="w-8 h-8 rounded-lg shadow-sm shrink-0 object-contain"
+          />
           <div className="min-w-0">
             <div className="text-sm font-semibold tracking-tight text-slate-900 dark:text-zinc-100 truncate">
               SlimDock

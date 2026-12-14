@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
     <title>SlimDock</title>
     <script>
       if (localStorage.getItem("slimdock-theme") === "dark") {
@@ -28,15 +29,14 @@
         font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
       }
       .slimdock-boot-icon {
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
-        background: linear-gradient(135deg, #10b981, #06b6d4);
+        width: 52px;
+        height: 52px;
+        border-radius: 14px;
         display: flex;
         align-items: center;
         justify-content: center;
         animation: slimdock-pulse 1.4s ease-in-out infinite;
-        box-shadow: 0 8px 24px rgba(16, 185, 129, 0.25);
+        filter: drop-shadow(0 8px 24px rgba(6, 182, 212, 0.28));
       }
       .slimdock-boot-track {
         width: 140px;
@@ -58,9 +58,7 @@
     <div id="root">
       <div class="slimdock-boot">
         <div class="slimdock-boot-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="white" stroke="white" stroke-width="1.5">
-            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-          </svg>
+          <img src="/logo.png" alt="SlimDock" width="52" height="52" style="border-radius: 14px;" />
         </div>
         <div style="font-size: 13px; font-weight: 600; opacity: 0.85;">
           Loading SlimDock...

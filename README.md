@@ -1,11 +1,19 @@
-# SlimDock
+<p align="center">
+  <img src="docs/assets/social-preview.png" alt="SlimDock — Ultra-Lightweight Docker Desktop Alternative for Windows (WSL2), macOS & Linux" width="760" />
+</p>
 
-[![Release](https://img.shields.io/github/v/release/maiductuan/SlimDock?include_prereleases&style=flat-square&color=10b981)](https://github.com/maiductuan/SlimDock/releases/latest)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-0078d6?style=flat-square)](https://github.com/maiductuan/SlimDock)
-[![Built with Tauri 2 + Rust + React 19](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust%20%2B%20React%2019-f97316?style=flat-square)](https://tauri.app)
+<h1 align="center">SlimDock</h1>
 
-**An ultra-lightweight Docker Desktop alternative for Windows (WSL2), macOS (Apple Virtualization.framework), and Linux (Native) — engineered to eliminate runaway disk bloat, idle RAM/CPU drain, and painful clean-machine setup.**
+<p align="center">
+  <strong>An ultra-lightweight Docker Desktop alternative for Windows (WSL2), macOS (Apple Virtualization.framework), and Linux (Native) — engineered to eliminate runaway disk bloat, idle RAM/CPU drain, and painful clean-machine setup.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/maiductuan/SlimDock/releases/latest"><img src="https://img.shields.io/github/v/release/maiductuan/SlimDock?include_prereleases&style=flat-square&color=10b981" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" alt="License: AGPL-3.0" /></a>
+  <a href="https://github.com/maiductuan/SlimDock"><img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-0078d6?style=flat-square" alt="Platform" /></a>
+  <a href="https://tauri.app"><img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust%20%2B%20React%2019-f97316?style=flat-square" alt="Built with Tauri 2 + Rust + React 19" /></a>
+</p>
 
 Built with **Tauri 2 (Rust backend + native WebView)** and **React 19**, SlimDock provisions a minimal **Alpine / Lima Micro-VM** (or connects natively on Linux) with **Auto-Sleep (0% CPU)**, **Sparse Disk + 1-Click `fstrim`**, **Anti-Bloat Engine Hygiene**, and **Zero-to-Docker Auto-Setup**.
 
@@ -92,19 +100,20 @@ Traditional Docker Desktop setups on Windows suffer from four compounding bottle
 
 ---
 
-## Docker Desktop vs. SlimDock
+## SlimDock vs. Docker Desktop, OrbStack, Podman & Rancher Desktop
 
-| Capability | Docker Desktop (Windows) | SlimDock |
-| :--- | :--- | :--- |
-| **UI Runtime** | Electron (bundled Chromium + Node.js) | **Tauri 2** (OS WebView2 + native Rust) |
-| **VM Base** | LinuxKit (multi-GB) | **Alpine Linux minirootfs** (~3.5 MB download, ~45 MB rootfs) |
-| **When Idle (0 containers)** | VM & daemon keep running | **Auto-Sleep (0% CPU)** — terminates Micro-VM after idle timeout |
-| **CLI Wake-Up** | Always running | **Wake-on-Connect** via Windows Named Pipe Proxy |
-| **VHDX Space Reclaim** | Manual `Optimize-VHD` / `diskpart` | **Sparse VHD by default + 1-Click `fstrim -v /`** |
-| **Log & Cache Hygiene** | Manual `daemon.json` tuning | **Pre-configured**: `10m × 3` log rotation, `2GB` BuildKit GC |
-| **WSL2 Memory Cap** | Manual `.wslconfig` editing | **Auto-calculated 25% host RAM (2–6 GB)** + `autoMemoryReclaim=gradual` |
-| **Fresh Machine Setup** | Heavy installer | **1-Click Zero-to-Docker Auto-Setup** (WSL2 + `.wslconfig` + VM + CLI + `PATH`) |
-| **Existing WSL2 Distro** | WSL Integration | **Direct Attach** to existing Ubuntu/Debian without migrating data |
+| Capability | SlimDock | Docker Desktop | OrbStack | Podman Desktop | Rancher Desktop |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Supported OS** | **Windows (WSL2), macOS, Linux** | Windows, macOS, Linux | macOS only | Windows, macOS, Linux | Windows, macOS, Linux |
+| **UI Runtime** | **Tauri 2** (OS WebView + Rust) | Electron (Chromium + Node.js) | Native Swift | Electron (Chromium + Node.js) | Electron (Chromium + Node.js) |
+| **Engine / VM Base** | **Alpine Micro-VM (~45 MB)** / Lima VZ / Native Linux | LinuxKit (multi-GB VM) | Custom lightweight Linux VM | Podman Machine (QEMU/VZ/WSL2) | Lima / WSL2 (Moby or containerd + K3s) |
+| **Idle CPU & RAM** | **Auto-Sleep (0% CPU)** + Wake-on-Connect | VM & daemon keep running | Fast dynamic scaling, low idle | VM stays running unless stopped | VM + optional K3s stay running |
+| **Windows `ext4.vhdx` Reclaim** | **Sparse VHD + 1-Click `fstrim -v /`** | Manual `Optimize-VHD` / `diskpart` | N/A (macOS only) | Manual WSL2 compact | Manual WSL2 compact |
+| **Anti-Bloat Hygiene** | **Built-in**: `10m × 3` log rotation & `2GB` BuildKit GC | Manual `daemon.json` tuning | Managed defaults | Manual configuration | Manual configuration |
+| **Zero-to-Docker Setup** | **1-Click** (WSL2 + `.wslconfig` + VM + CLI + `PATH`) | Heavy installer | Fast macOS setup | Guided machine setup | Standard installer |
+| **License & Pricing** | **AGPL-3.0** (Free & Open Source) | Proprietary (Paid for larger orgs) | Proprietary (Paid for commercial use) | **Apache-2.0** (Free & Open Source) | **Apache-2.0** (Free & Open Source) |
+
+> **Using an existing setup?** SlimDock can **Direct Attach** to your existing WSL2 distro (Ubuntu/Debian) or macOS runtime socket (**Colima**, **OrbStack**, **Rancher Desktop**), or migrate volumes and images from Docker Desktop directly inside the UI.
 
 ---
 
@@ -146,7 +155,7 @@ flowchart LR
 ## Quick Start
 
 ### Option 1: End-User Installers
-See [**Download & Quick Setup (`v0.2.0`)**](#download--quick-setup-v020) at the top of this page for direct `.exe`/`.msi`, `.dmg`, and `.deb`/`.rpm`/`.AppImage` links, then verify from a new terminal:
+See [**Download & Quick Setup (`v0.4.2`)**](#download--quick-setup-v042) at the top of this page for direct `.exe`/`.msi`, `.dmg`, and `.deb`/`.rpm`/`.AppImage` links, then verify from a new terminal:
 ```bash
 docker version
 docker compose version
@@ -186,6 +195,29 @@ pnpm tauri build
 - **Windows 10 (build 19041+) / Windows 11 (WSL2)**: `WslBackend` — dedicated Alpine Micro-VM (`slimdock`), existing WSL2 distro attach, Named Pipe Proxy (`\\.\pipe\slimdock_engine` & `\\.\pipe\docker_engine`), Sparse VHD + `fstrim`, Zero-to-Docker auto-setup.
 - **macOS (Apple Silicon & Intel)**: `MacVzBackend` — Apple `Virtualization.framework` (`vmType: vz`, `virtiofs`, Rosetta) via Lima, Unix socket Wake-on-Connect proxy (`~/.slimdock/docker.sock`), APFS sparse `diffdisk` + `fstrim`, Colima/OrbStack external runtime attach, Homebrew auto-setup & LaunchAgent startup.
 - **Linux (Native)**: `LinuxNativeBackend` — zero-VM native `/var/run/docker.sock` & rootless Docker support, systemd socket-activation Sleep (`docker.service` stopped while `docker.socket` remains active), `pkexec` auto-setup + anti-bloat `/etc/docker/daemon.json`, XDG autostart.
+
+---
+
+## Frequently Asked Questions (FAQ)
+
+### Can I run Docker on Windows without Docker Desktop?
+**Yes.** On Windows 10/11, SlimDock installs WSL2 (if missing), provisions a ~45 MB Alpine Linux Micro-VM running standard Docker Engine, configures `.wslconfig`, and adds official `docker.exe`, `docker compose`, and `docker buildx` binaries to your User `PATH`. Existing workflows, `docker compose` commands, and Testcontainers work transparently through SlimDock's Named Pipe Proxy (`\\.\pipe\docker_engine` and `\\.\pipe\slimdock_engine`).
+
+### Is SlimDock an OrbStack alternative for Windows?
+**Yes — and cross-platform.** While OrbStack is macOS-only and proprietary, SlimDock brings a similarly fast, minimal, resource-conscious experience to **Windows (WSL2)**, **macOS (Apple Virtualization.framework)**, and **Linux (Native)** as a free, open-source Tauri 2 + Rust desktop app.
+
+### How does SlimDock fix `vmmemWSL` high memory usage and shrink `ext4.vhdx`?
+SlimDock addresses both bottlenecks automatically:
+- **RAM & CPU (`vmmemWSL`)**: Configures `.wslconfig` with an auto-calculated memory cap (25% of host RAM, clamped to 2–6 GB) plus `autoMemoryReclaim=gradual`, and runs an **Auto-Sleep Watchdog** that terminates the idle Micro-VM (dropping CPU & RAM to 0) when 0 containers are running and wakes it automatically on your next `docker` CLI command.
+- **Disk (`ext4.vhdx`)**: Enables **Sparse VHD** (`wsl --manage --set-sparse`) and provides a **1-Click `fstrim -v /`** button in the **Disk Optimizer** alongside pre-configured `10m × 3` container log rotation and `2GB` BuildKit garbage collection.
+
+### How is SlimDock different from SlimToolkit (DockerSlim)?
+They solve different layers and work together rather than competing:
+- **SlimDock** is a **lightweight Docker Desktop alternative** (container runtime, Micro-VM manager, and desktop GUI for running containers on Windows/macOS/Linux).
+- **SlimToolkit** (formerly *DockerSlim*) is a **CLI tool for shrinking and hardening container images** (`slim build`, `slim xray`) and requires an existing Docker runtime to run.
+
+### Can I migrate existing images or volumes from Docker Desktop?
+**Yes.** SlimDock includes a built-in **Data Migration** wizard (`Engine & VM → Migrate from Docker Desktop`) that discovers running external Docker daemons and lets you selectively transfer **volumes** and **images** into SlimDock. On Windows and macOS, you can also attach directly to an existing WSL2 distro or Colima/OrbStack/Rancher Desktop socket without migrating data.
 
 ---
 
