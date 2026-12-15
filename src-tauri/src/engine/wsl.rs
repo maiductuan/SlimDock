@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command as AsyncCommand;
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
@@ -328,10 +329,37 @@ async fn resolve_alpine_rootfs_url() -> (String, String) {
     (format!("{v321_base}/{fallback_file}"), fallback_file)
 }
 
+pub fn sanitize_wsl_script(script: &str) -> String {
+    script.replace("\r\n", "\n").replace('\r', "")
+}
+
 async fn run_wsl_root_script(distro: &str, script: &str) -> Result<String, String> {
-    let output = wsl_async_command()
-        .args(["-d", distro, "-u", "root", "--", "sh", "-c", script])
-        .output()
+    let mut clean_script = sanitize_wsl_script(script);
+    if !clean_script.ends_with('\n') {
+        clean_script.push('\n');
+    }
+
+    let mut child = wsl_async_command()
+        .args(["-d", distro, "-u", "root", "--", "sh", "-s"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn script in {distro}: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(clean_script.as_bytes())
+            .await
+            .map_err(|e| format!("Failed to write script stdin in {distro}: {e}"))?;
+        stdin
+            .shutdown()
+            .await
+            .map_err(|e| format!("Failed to close script stdin in {distro}: {e}"))?;
+    }
+
+    let output = child
+        .wait_with_output()
         .await
         .map_err(|e| format!("Failed to execute script in {distro}: {e}"))?;
 
@@ -762,5 +790,14 @@ mod tests {
         assert_eq!(rows[1].name, "slimdock");
         assert_eq!(rows[1].state, "Stopped");
         assert!(!rows[1].is_default);
+    }
+
+    #[test]
+    fn strips_crlf_from_wsl_scripts() {
+        let crlf = "for i in 1 2; do\r\n  echo $i\r\ndone\r\n";
+        let clean = sanitize_wsl_script(crlf);
+        assert!(!clean.contains('\r'));
+        assert_eq!(clean, "for i in 1 2; do\n  echo $i\ndone\n");
+        assert!(!sanitize_wsl_script(START_SLIMDOCK_SCRIPT).contains('\r'));
     }
 }

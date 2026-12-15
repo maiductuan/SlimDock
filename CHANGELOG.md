@@ -4,6 +4,11 @@ All notable changes to **SlimDock** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-12-15
+
+### Fixed
+- **WSL2 Alpine Micro-VM `start-slimdock.sh` syntax error**: Passing `cat << 'EOF'` through `wsl.exe ... -- sh -c` caused `wsl.exe` on Windows to strip the single quotes around `'EOF'`, expanding `$(seq 1 40)` at heredoc write time and failing with `line 7: syntax error: unexpected word (expecting "do")`. `run_wsl_root_script` now pipes LF-sanitized script bytes directly into `sh -s` over `stdin`, `sanitize_wsl_script` strips any `\r`, and `.gitattributes` enforces `eol=lf` on source and shell files.
+
 ## [0.4.3] - 2026-12-14
 
 ### Added
